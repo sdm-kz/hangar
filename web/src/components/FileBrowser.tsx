@@ -2799,12 +2799,13 @@ function FilePreview({
   }, [file, view, sessionId, dir]);
 
   // Esc leaves the full-page popup (but not while editing — Esc there could drop unsaved text).
-  // Capture phase + focusing the popup on entry so the key still lands here after clicks inside
-  // the preview. Keys pressed inside an embedded PDF/iframe can't reach this document at all, so
-  // the close button stays as the fallback there.
+  // Capture phase + focusing the scroll box on entry so the key still lands here after clicks
+  // inside the preview, and the arrow and page keys scroll the file straight away. Keys pressed
+  // inside an embedded PDF/iframe can't reach this document at all, so the close button stays as
+  // the fallback there.
   useEffect(() => {
     if (!fullscreen || editing) return;
-    rootRef.current?.focus();
+    (contentRef.current ?? rootRef.current)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // An open "more" menu takes this Escape for itself: closing it is the smaller step, and
@@ -3274,9 +3275,13 @@ function FilePreview({
         {fullscreen && !editing && (
           <ScrollJumpButtons containerRef={contentRef} watch={text ?? file.path} />
         )}
+        {/* Focusable, so a click in the file lands the focus here and the arrow, Page Up/Down,
+            Home/End and Space keys scroll it. Without it the click focuses the root above, which
+            doesn't scroll, and those keys do nothing. */}
         <div
           ref={contentRef}
-          className="h-full overflow-auto"
+          tabIndex={-1}
+          className="h-full overflow-auto outline-none"
           onScroll={(e) => {
             // Not ours to record until the restore has run, and not while the editor is up: the
             // textarea replaces the content, which collapses the box and clamps scrollTop to 0.

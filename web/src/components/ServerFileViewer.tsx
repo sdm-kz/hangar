@@ -341,12 +341,13 @@ export function ServerFileViewer({
   }, [path, draft, source]);
 
   // Esc leaves the full-page view — but not while editing, where it could drop unsaved text. Capture
-  // phase, and the root takes focus on the way in, so the key still lands here after a click inside
-  // the preview. Keys pressed inside an embedded PDF or the HTML iframe never reach this document at
-  // all, which is why the button stays as the way out there.
+  // phase, and the scroll box takes focus on the way in, so the key still lands here after a click
+  // inside the preview — and the arrow and page keys scroll the file straight away. Keys pressed
+  // inside an embedded PDF or the HTML iframe never reach this document at all, which is why the
+  // button stays as the way out there.
   useEffect(() => {
     if (!fullscreen || editing) return;
-    rootRef.current?.focus();
+    (scrollRef.current ?? rootRef.current)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // An open "more" menu takes this Escape for itself: closing it is the smaller step, and
@@ -617,9 +618,13 @@ export function ServerFileViewer({
           <MarkdownToc containerRef={scrollRef} text={text} />
         )}
         {!editing && <ScrollJumpButtons containerRef={scrollRef} watch={text ?? path} />}
+        {/* Focusable, so a click in the file lands the focus here and the arrow, Page Up/Down,
+            Home/End and Space keys scroll it. Without it the click focuses the root above, which
+            doesn't scroll, and those keys do nothing. */}
         <div
           ref={scrollRef}
-          className="h-full overflow-auto"
+          tabIndex={-1}
+          className="h-full overflow-auto outline-none"
           onScroll={(e) => {
             // While the loader/editor is up the container collapses and the browser clamps
             // scrollTop to 0 — don't let that clobber the saved position.
