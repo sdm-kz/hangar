@@ -2075,6 +2075,50 @@ internal static class Program
             };
         });
 
+        // The message being written in the Compose window and not sent yet (ComposeDraftStore), so it
+        // survives a reload and follows the session to another device. Closed sessions too, as the pool:
+        // a long prompt half-written for a session that has since stopped is still yours to finish.
+        app.MapGet("/api/sessions/{id}/compose-draft", (string id, SessionManager mgr) =>
+        {
+            var dir = mgr.FolderOf(id);
+            if (dir is null) return Results.NotFound();
+            return Results.Content(ComposeDraftStore.ReadJson(dir, id) ?? "null", "application/json");
+        });
+
+        // The whole draft, rewritten as it is typed; an empty body or JSON null forgets it.
+        app.MapPut("/api/sessions/{id}/compose-draft", async (string id, HttpContext ctx, SessionManager mgr) =>
+        {
+            var dir = mgr.FolderOf(id);
+            if (dir is null) return Results.NotFound();
+            // As the postponed pool's: a cap in characters, and a body never buffered past what that many could take.
+            const int maxChars = 512 * 1024;
+            if (ctx.Request.ContentLength > maxChars * 4L) return Results.BadRequest(new { error = "too large" });
+            if (ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = maxChars * 4L;
+            using var reader = new StreamReader(ctx.Request.Body);
+            var body = await reader.ReadToEndAsync();
+            if (body.Length > maxChars) return Results.BadRequest(new { error = "too large" });
+            var forget = string.IsNullOrWhiteSpace(body) || body.Trim() == "null";
+            if (!forget)
+            {
+                // Kept as the browser sent it, but only if it is the object it should be: the file is
+                // read back by every device, and one that isn't JSON would break each of them.
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(body);
+                    if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                        return Results.BadRequest(new { error = "Expected an object." });
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    return Results.BadRequest(new { error = "Not JSON." });
+                }
+            }
+            return ComposeDraftStore.Write(dir, id, forget ? null : System.Text.Encoding.UTF8.GetBytes(body))
+                ? Results.Ok()
+                : Results.BadRequest(new { error = "Could not save the draft." });
+        });
+
         // Auto-send on or off for a session's pool (PostponedAutoSender does the sending). On needs a
         // live session — there is nothing to send into otherwise; off is accepted for any.
         app.MapPost("/api/sessions/{id}/postponed/auto", (string id, PostponedAutoRequest body, SessionManager mgr) =>

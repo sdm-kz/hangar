@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Inbox, Loader2, Paperclip, Send, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Inbox, Loader2, Paperclip, Send, Trash2, X } from "lucide-react";
 import { attachError, insertPaths, placeCaret, uploadAttachments, useFileDrop } from "@/lib/attach";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +30,9 @@ const baseName = (p: string) => p.split(/[\\/]/).pop() || "image";
  * the one-line postponed composer are awkward for. Three exits: send it straight into the terminal,
  * postpone it into the pool, or cancel. Doubles as the editor for an already-stashed message
  * (`editing` relabels the stash action to "Save").
+ *
+ * The box is as tall as what is written in it, from a third of the window up to what the dialog has
+ * room for, past which it scrolls: a long prompt shows whole rather than through a slot.
  */
 export function ComposerDialog({
   sessionId,
@@ -39,6 +42,8 @@ export function ComposerDialog({
   closed = false,
   onSend,
   onPostpone,
+  onChange,
+  onDiscard,
   onClose,
 }: {
   sessionId: string;
@@ -52,6 +57,13 @@ export function ComposerDialog({
   /** Send into the live terminal. Resolve false to keep the dialog open and show a warning. */
   onSend: (draft: ComposerDraft) => Promise<boolean>;
   onPostpone: (draft: ComposerDraft) => void;
+  /**
+   * Hears of every edit while the dialog is open, as written (untrimmed). Given, it also means the
+   * message is kept when the dialog closes: Cancel reads "Close", and nothing written is lost by it.
+   */
+  onChange?: (draft: ComposerDraft) => void;
+  /** Throw the message away. Offered as a button when given and there is something to throw away. */
+  onDiscard?: () => void;
   onClose: () => void;
 }) {
   const api = useApi();
@@ -60,6 +72,8 @@ export function ComposerDialog({
   // Latched at open time: the parent drops its target as the dialog closes, and reading `editing`
   // directly would flip the title and the button label mid-fade.
   const [isEditing, setIsEditing] = useState(false);
+  // Whether closing keeps what is written (onChange given), latched for the same reason.
+  const [keeps, setKeeps] = useState(false);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -73,11 +87,16 @@ export function ComposerDialog({
 
   // Reseed on each open only — `initial` is a fresh object on every parent render, so depending on it
   // would reset the box mid-typing.
+  // Set as the dialog opens, so the change report below lets the run that still sees the last opening's
+  // text go by, rather than hand it on as an edit to this one.
+  const seedingRef = useRef(false);
   useEffect(() => {
     if (!open) return;
+    seedingRef.current = true;
     setText(initial?.text ?? "");
     setImages(initial?.images ?? []);
     setIsEditing(editing);
+    setKeeps(!!onChange);
     setSending(false);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -86,6 +105,36 @@ export function ComposerDialog({
   // change under the dialog, and the dialog opens from the terminal too, where there is no chat to ask.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const zoom = useMemo(() => storedZoom("chat"), [open]);
+
+  // Every edit, typed or not (an attachment, a slash command filled in), goes to whoever keeps it.
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    if (!open) return;
+    if (seedingRef.current) {
+      seedingRef.current = false;
+      return;
+    }
+    onChangeRef.current?.({ text, images });
+  }, [open, text, images]);
+
+  // As tall as the text: measured from its natural height ("auto", which the CSS minimum holds at a
+  // third of the window), so a shorter text shrinks it again. The dialog's own height cap is what stops
+  // it — the box is the one part of the dialog that gives way, and scrolls past that.
+  const fit = (el: HTMLTextAreaElement) => {
+    el.style.height = "auto";
+    // scrollHeight leaves out the border, which a border-box height includes (see GrowingTextarea).
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  };
+  useLayoutEffect(() => {
+    if (open && textRef.current) fit(textRef.current);
+  }, [open, text, zoom]);
+  // And as the box appears: the dialog's portal mounts it a render after opening, by when the text it
+  // opens with is already set, so the effect above has no change left to run on.
+  const attachText = useCallback((el: HTMLTextAreaElement | null) => {
+    textRef.current = el;
+    if (el) fit(el);
+  }, []);
 
   // Images go with the message; any other file is named in it, by path, where the caret is.
   const addFiles = useCallback(
@@ -192,6 +241,7 @@ export function ComposerDialog({
                   {chord("mod", "shift", "Enter")} {isEditing ? "saves" : "postpones"}.
                 </>
               )}
+              {keeps && " Closing keeps what you wrote, here and on your other devices."}
             </DialogDescription>
           </DialogHeader>
 
@@ -268,13 +318,15 @@ export function ComposerDialog({
             </div>
           )}
 
-          {/* relative: the slash-command suggestions open above the box, as wide as it. */}
-          <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* relative: the slash-command suggestions open above the box, as wide as it. Not flex-1: the
+              box sets its own height (to its text), and min-h-0 lets it give way once the dialog is at
+              its cap, the one part that does. */}
+          <div className="relative flex min-h-0 flex-col">
             <SlashSuggestions slash={slash} />
             <SlashTextarea
               slash={slash}
-              wrapperClassName="flex min-h-0 flex-1 flex-col"
-              ref={textRef}
+              wrapperClassName="flex min-h-0 flex-col"
+              ref={attachText}
               autoFocus
               value={text}
               {...slash.inputProps}
@@ -291,7 +343,7 @@ export function ComposerDialog({
                   ? `Write your message — Enter for a newline, ${chord("mod", "shift", "Enter")} to postpone, paste or drop images and files to attach`
                   : `Write your message — Enter for a newline, ${chord("mod", "Enter")} to send, ${chord("mod", "shift", "Enter")} to postpone, paste or drop images and files to attach`
               }
-              className="min-h-[35vh] flex-1 resize-none"
+              className="min-h-[35vh] resize-none"
               // text-sm and leading-6 at the chat's zoom.
               style={{ fontSize: `${0.875 * zoom}rem`, lineHeight: `${1.5 * zoom}rem` }}
             />
@@ -300,9 +352,30 @@ export function ComposerDialog({
           {error && <p className="shrink-0 text-xs text-destructive">{error}</p>}
 
           <DialogFooter className="shrink-0">
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={onClose} disabled={sending}>
-                Cancel
+            <div className="flex w-full justify-end gap-2">
+              {/* Kept on close, so throwing it away is a step of its own — held apart, on the left. */}
+              {keeps && onDiscard && (text.trim().length > 0 || images.length > 0) && (
+                <Button
+                  variant="ghost"
+                  className="mr-auto text-muted-foreground hover:text-destructive"
+                  onClick={() => {
+                    onDiscard();
+                    onClose();
+                  }}
+                  disabled={sending}
+                  title="Throw this message away"
+                >
+                  <Trash2 className="size-4" />
+                  <span className="hidden sm:inline">Discard</span>
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                onClick={onClose}
+                disabled={sending}
+                title={keeps ? "Close — what is written is kept for next time, on any device" : undefined}
+              >
+                {keeps ? "Close" : "Cancel"}
               </Button>
               <Button
                 variant="outline"

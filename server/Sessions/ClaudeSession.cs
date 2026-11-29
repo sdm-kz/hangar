@@ -224,6 +224,7 @@ public sealed class ClaudeSession : IDisposable
         ResumeExact: p.ClaudeSessionId is not null,
         PostponedCount: PostponedStore.Count(p.WorkingDirectory, p.Id),
         OpenTodoCount: ChatMarkStore.OpenTodos(p.WorkingDirectory, p.ClaudeSessionId),
+        ComposeDraftRev: ComposeDraftStore.Revision(p.WorkingDirectory, p.Id),
         ClaudeSessionId: p.ClaudeSessionId,
         CanFork: p.ClaudeSessionId is not null,
         ParentSessionId: p.ParentSessionId,
@@ -244,6 +245,7 @@ public sealed class ClaudeSession : IDisposable
         // marker it leaves behind must not paint a queue as running.
         PostponedAutoSend: State == SessionState.Running && PostponedStore.IsAutoSend(WorkingDirectory, Id),
         OpenTodoCount: ChatMarkStore.OpenTodos(WorkingDirectory, claudeSessionId ?? OwnConversationId),
+        ComposeDraftRev: ComposeDraftStore.Revision(WorkingDirectory, Id),
         ClaudeSessionId: claudeSessionId ?? OwnConversationId,
         CanFork: (claudeSessionId ?? OwnConversationId) is not null,
         ParentSessionId: ParentSessionId,

@@ -84,7 +84,10 @@ screenshot is this session as a chat):
   postponed-messages and compose buttons move from the terminal's corner into the chat's message box
   (Ctrl/⌘+Shift+Enter there postpones what is written, and the send button turns into Postpone while the
   chord is held; Compose carries on what is written there),
-  which has its own attach button. Images and files can be attached there, in the postponed pool's box and
+  which has its own attach button. The full-size **Compose** window grows with what is written in it, up
+  to most of the window, and keeps a message not yet sent or postponed with the session on its node
+  (`.hangar/compose/`): it survives a reload and is there to carry on with on another device — a dot on
+  the Compose button says one is waiting — until it is sent, postponed or discarded. Images and files can be attached there, in the postponed pool's box and
   in the full-size composer by the button, by pasting, or by dropping them on the box: an image goes with
   the message as a pasted one does (its chip opens it full size, where ← and → go through the others attached, as they do through a message's images), and any other file is saved in the session's `.hangar/uploads/` and
   named in the message by its path, for Claude to read. To reply to part of the conversation, select it:

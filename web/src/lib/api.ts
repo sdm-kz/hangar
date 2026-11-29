@@ -505,6 +505,14 @@ function createApi(base: string) {
     putPostponed(sessionId: string, body: string): Promise<void> {
       return request(`/api/sessions/${sessionId}/postponed`, { method: "PUT", body });
     },
+    // The message left unsent in the Compose window (.hangar/compose/<id>.json): raw parsed JSON, or
+    // null when there is none; the caller validates the shape. A null body forgets it.
+    getComposeDraft(sessionId: string): Promise<unknown> {
+      return request(`/api/sessions/${sessionId}/compose-draft`);
+    },
+    putComposeDraft(sessionId: string, body: string | null): Promise<void> {
+      return request(`/api/sessions/${sessionId}/compose-draft`, { method: "PUT", body: body ?? "null" });
+    },
     // Auto-send on/off. The server does the sending, and reports the flag back on the session list.
     setPostponedAuto(sessionId: string, enabled: boolean): Promise<void> {
       return request(`/api/sessions/${sessionId}/postponed/auto`, {

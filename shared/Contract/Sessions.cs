@@ -153,4 +153,10 @@ public sealed record SessionInfo(
     /// How many to-dos the user has put on this session's conversation in the chat and not yet ticked
     /// off (<c>ChatMarkStore</c>), for the counter on its row beside <see cref="PostponedCount"/>.
     /// </summary>
-    int OpenTodoCount = 0);
+    int OpenTodoCount = 0,
+    /// <summary>
+    /// When the message left unsent in this session's Compose window was last saved (Unix ms), or 0
+    /// when there is none (<c>ComposeDraftStore</c>). Only the time rides the list, as
+    /// <see cref="UiRev"/> does: a browser holding an older one re-reads the draft.
+    /// </summary>
+    long ComposeDraftRev = 0);

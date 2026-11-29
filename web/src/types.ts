@@ -113,6 +113,10 @@ export interface SessionInfo {
   // The pool is on auto-send: the server types the next stashed message in each time a turn ends.
   // Optional only because a server that predates it sends nothing, which reads as off.
   postponedAutoSend?: boolean;
+  // When the message left unsent in the Compose window was last saved (Unix ms), 0 when there is none
+  // (lib/composeDraft.ts). A change made on another device moves it, which is the cue to re-read the
+  // draft. Optional only because a server that predates it sends nothing, which reads as none.
+  composeDraftRev?: number;
   // To-dos put on the conversation in the chat and not ticked off yet (lib/chatMarks.ts). Optional only
   // because a server that predates them sends nothing, which reads as none.
   openTodoCount?: number;

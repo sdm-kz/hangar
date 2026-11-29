@@ -1428,6 +1428,7 @@ ${text}` : text });
               closed={closed}
               serverCount={session.postponedCount}
               autoSend={!!session.postponedAutoSend}
+              composeDraftRev={session.composeDraftRev ?? 0}
               slot={chatMode ? poolSlot : null}
             />
           </div>

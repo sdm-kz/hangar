@@ -30,7 +30,14 @@ import {
 import type { TerminalPaneHandle } from "./TerminalPane";
 import { sessionKey, useApi, useNodeId } from "@/lib/node";
 import { loadChatDraft, saveChatDraft, withQuote } from "@/lib/chatDraft";
+import { loadComposeDraft, saveComposeDraft, type ComposeDraft } from "@/lib/composeDraft";
 import { chord } from "@/lib/shortcuts";
+
+// How long typing in the Compose window rests before what is written goes to the node.
+const COMPOSE_SAVE_MS = 500;
+
+const sameImages = (a: PostponedImage[], b: PostponedImage[]) =>
+  a.length === b.length && a.every((img, i) => img.path === b[i].path);
 
 // Small delay between items in a "Send all" flush so Claude Code's TUI registers each as a distinct
 // queued message rather than merging back-to-back submits.
@@ -60,6 +67,7 @@ export function PostponedPool({
   closed = false,
   serverCount,
   autoSend = false,
+  composeDraftRev,
   slot = null,
 }: {
   sessionId: string;
@@ -75,6 +83,9 @@ export function PostponedPool({
   serverCount?: number;
   // Whether auto-send is on, as the server reports it.
   autoSend?: boolean;
+  // When the message left unsent in the Compose window was last saved, as the server reports it. A move
+  // made elsewhere (another device typing) is the cue to re-read it.
+  composeDraftRev?: number;
   // Where the buttons go instead of the pane's corner: the chat view's message box, which has an image
   // button of its own, so the corner's is left out there. The drop-up opens above that box.
   slot?: HTMLElement | null;
@@ -92,8 +103,21 @@ export function PostponedPool({
   // A message's (or the draft's) images, for the viewer to go through.
   const shots = (list: PostponedImage[]): LightboxImage[] =>
     list.map((i) => ({ src: api.sessionFileUrl(sessionId, i.path), name: baseName(i.path) }));
-  // Non-null while the full-size composer dialog is open: what it edits, plus its seed content.
-  const [composer, setComposer] = useState<{ target: ComposerTarget; draft: ComposerDraft } | null>(null);
+  // Non-null while the full-size composer dialog is open: what it edits, plus its seed content, and
+  // whether that seed is the message left unsent there last time (`resumed`) rather than the chat box's
+  // or the drop-up's text.
+  const [composer, setComposer] = useState<{ target: ComposerTarget; draft: ComposerDraft; resumed?: boolean } | null>(null);
+  // The message left unsent in the Compose window, as the node last had it (lib/composeDraft.ts): what
+  // Compose carries on with, and the dot on its button. A save waiting out the typing is in `pendingSave`.
+  const [composeSaved, setComposeSaved] = useState<ComposeDraft | null>(null);
+  const pendingSave = useRef<{ timer: number; run: () => void } | null>(null);
+  // The last save sent, which a re-read waits for: read straight after a send it would still find the
+  // message just sent, and offer it again.
+  const lastSave = useRef<Promise<unknown>>(Promise.resolve());
+  // What this opening of the window last kept, so an edit that leaves it as it was saves nothing.
+  const lastKept = useRef<{ composer: unknown; key: string } | null>(null);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   // What the play button last asked for, until the server's report catches up — so the button answers
   // the click at once instead of a hub tick later. Null once the two agree.
   const [autoAsked, setAutoAsked] = useState<boolean | null>(null);
@@ -130,9 +154,24 @@ export function PostponedPool({
     setError(null);
     setAutoAsked(null);
     setOpen(false);
+    setComposeSaved(null);
     loadPostponed(api, sessionId).then((m) => { if (!cancelled) setMessages(m); }).catch(() => {});
     return () => { cancelled = true; };
   }, [sessionId]);
+
+  // The Compose window's unsent message: read for this session, and again whenever the node reports it
+  // saved at another time than we last saw — typed on another device, or our own save landing. Not while
+  // the window is open here: what is in it is newer, and it is saved over the node's copy as it is typed.
+  // Read again as it closes, too, for a change that came in while it was open.
+  const composeOpen = composer !== null;
+  useEffect(() => {
+    if (composeOpen) return;
+    let cancelled = false;
+    lastSave.current
+      .then(() => loadComposeDraft(api, sessionId))
+      .then((d) => { if (!cancelled) setComposeSaved(d); });
+    return () => { cancelled = true; };
+  }, [sessionId, composeDraftRev, composeOpen]);
 
   // The drop-up closes on a click anywhere else, or Escape — but not while the full-size composer or
   // an image preview is up over it: those are opened from the drop-up and should land back on it.
@@ -238,22 +277,108 @@ export function PostponedPool({
 
   const deleteMsg = useCallback((id: string) => commit(messages.filter((m) => m.id !== id)), [messages, commit]);
 
+  /**
+   * Carry on with the message left unsent in the Compose window, if there is one — ahead of anything in
+   * the chat box or the drop-up, which stays where it is meanwhile, so nothing is written over. True
+   * when it opened.
+   */
+  const resumeComposer = useCallback(() => {
+    if (!composeSaved) return false;
+    setComposer({
+      target: { kind: composeSaved.source },
+      draft: { text: composeSaved.text, images: composeSaved.images },
+      resumed: true,
+    });
+    return true;
+  }, [composeSaved]);
+
   /** Open the full-size composer on the inline draft (a new message), carrying whatever is typed. */
   const openComposer = useCallback(() => {
+    if (resumeComposer()) return;
     setComposer({ target: { kind: "draft" }, draft: { text: draft, images: draftImages } });
-  }, [draft, draftImages]);
+  }, [draft, draftImages, resumeComposer]);
 
   /**
    * The corner's Compose. In the chat view it carries on what is written in the chat's message box, which
    * is where it sits; that stays in the box until the composer sends or postpones it.
    */
   const composeButton = useCallback(() => {
+    if (resumeComposer()) return;
     const chat = slot ? loadChatDraft(chatKey) : null;
     // A reply's quote comes along as the Markdown quote it is sent as.
     if (chat && (chat.text.trim() || chat.images.length || chat.quote))
       setComposer({ target: { kind: "chat" }, draft: { text: withQuote(chat.quote, chat.text), images: chat.images } });
     else openComposer();
-  }, [slot, chatKey, openComposer]);
+  }, [slot, chatKey, openComposer, resumeComposer]);
+
+  // ---- The Compose window's unsent message, kept on the node as it is typed ----
+
+  /** Send the save waiting out the typing now, rather than when the typing rests. */
+  const flushComposeSave = useCallback(() => {
+    const p = pendingSave.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    pendingSave.current = null;
+    p.run();
+  }, []);
+
+  /** Keep `next` as the session's unsent message (null forgets it) once the typing rests, or at once. */
+  const keepCompose = useCallback(
+    (next: ComposeDraft | null, now = false) => {
+      if (pendingSave.current) window.clearTimeout(pendingSave.current.timer);
+      const sid = sessionId;
+      const run = () => {
+        // Only this session's: a save still due when the view moved to another session lands for its
+        // own, and must not paint its draft on the one now showing.
+        if (sessionIdRef.current === sid) setComposeSaved(next && (next.text.trim() || next.images.length) ? next : null);
+        lastSave.current = saveComposeDraft(api, sid, next);
+      };
+      pendingSave.current = { timer: window.setTimeout(() => flushComposeSave(), COMPOSE_SAVE_MS), run };
+      if (now) flushComposeSave();
+    },
+    [api, sessionId, flushComposeSave]
+  );
+
+  // Each edit in the Compose window. A message carried on from last time is kept as it changes; one
+  // seeded from the chat box or the drop-up only once it differs from what it was seeded with — until
+  // then its text is safe where it came from, and a copy kept here would only shadow later edits there.
+  const composerChange = useCallback(
+    (d: ComposerDraft) => {
+      if (!composer || composer.target.kind === "message") return;
+      const source = composer.target.kind;
+      const edited = d.text !== composer.draft.text || !sameImages(d.images, composer.draft.images);
+      const next = composer.resumed || edited ? { text: d.text, images: d.images, source } : null;
+      // Nothing to save when it reads as this opening last left it — the window reports its seed once as
+      // it opens, and that is either already on the node (resumed) or not to be kept (not edited yet).
+      const keyOf = (v: ComposerDraft | null) => (v ? JSON.stringify([v.text, v.images.map((i) => i.path)]) : "");
+      const before =
+        lastKept.current?.composer === composer ? lastKept.current.key : keyOf(composer.resumed ? composer.draft : null);
+      const key = keyOf(next);
+      if (key === before) return;
+      lastKept.current = { composer, key };
+      keepCompose(next);
+    },
+    [composer, keepCompose]
+  );
+
+  // A message that has gone (sent, postponed or thrown away) is no longer kept for next time.
+  const forgetCompose = useCallback(() => keepCompose(null, true), [keepCompose]);
+
+  // What a sent, postponed or discarded new message leaves behind where it was first written: the chat
+  // box keeps its text until then (see composeButton), and the drop-up its draft. A message carried on
+  // from last time was the drop-up's only in the past — what is in the drop-up now is another message.
+  const clearComposeSource = useCallback(() => {
+    if (composer?.target.kind === "chat") saveChatDraft(chatKey);
+    else if (composer?.target.kind === "draft" && !composer.resumed) {
+      setDraft("");
+      setDraftImages([]);
+    }
+  }, [composer, chatKey]);
+
+  const closeComposer = useCallback(() => {
+    flushComposeSave();
+    setComposer(null);
+  }, [flushComposeSave]);
 
   /** Open the full-size composer on a stashed item, to rewrite or send it. */
   const editMsg = useCallback((msg: PostponedMessage) => {
@@ -274,16 +399,14 @@ export function PostponedPool({
         const rest = messages.filter((m) => m.id !== id);
         commit(rest);
         closeIfSentDry(rest.length);
-      } else if (composer?.target.kind === "chat") {
-        saveChatDraft(chatKey);
       } else {
-        setDraft("");
-        setDraftImages([]);
+        clearComposeSource();
+        forgetCompose();
       }
       setError(null);
       return true;
     },
-    [composer, messages, commit, terminalRef, closeIfSentDry, chatKey]
+    [composer, messages, commit, terminalRef, closeIfSentDry, clearComposeSource, forgetCompose]
   );
 
   // Composer "Postpone"/"Save": stash a new message, or overwrite the one being edited in place (so it
@@ -302,16 +425,19 @@ export function PostponedPool({
         );
       } else {
         commit([...messages, newMessage(d.text, d.images)]);
-        if (composer?.target.kind === "chat") saveChatDraft(chatKey);
-        else {
-          setDraft("");
-          setDraftImages([]);
-        }
+        clearComposeSource();
+        forgetCompose();
       }
       setError(null);
     },
-    [composer, messages, commit, chatKey]
+    [composer, messages, commit, clearComposeSource, forgetCompose]
   );
+
+  // Compose's Discard: the new message goes, from the window and from wherever it was first written.
+  const composerDiscard = useCallback(() => {
+    clearComposeSource();
+    forgetCompose();
+  }, [clearComposeSource, forgetCompose]);
 
   const sendOne = useCallback(
     async (msg: PostponedMessage) => {
@@ -742,14 +868,23 @@ export function PostponedPool({
           size="sm"
           variant={inline ? "ghost" : "outline"}
           className={cn(
-            "px-0",
+            "relative px-0",
             inline ? "size-7 [&_svg]:size-4" : "size-7 bg-background/90 shadow-md backdrop-blur [&_svg]:size-3.5"
           )}
           onClick={composeButton}
-          title="Write a message in a full-size window — send it now or postpone it"
-          aria-label="Compose a message"
+          title={
+            composeSaved
+              ? "Carry on with the message you left unsent in the full-size window"
+              : "Write a message in a full-size window — send it now or postpone it"
+          }
+          aria-label={composeSaved ? "Compose a message (one is left unsent)" : "Compose a message"}
         >
           <PenLine />
+          {/* A message left unsent in the window, here or on another device: the same dot the pool
+              button carries for a draft left in the drop-up. */}
+          {composeSaved && !composer && (
+            <span className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-background bg-primary" />
+          )}
         </Button>
       </div>
     </div>
@@ -767,7 +902,10 @@ export function PostponedPool({
       closed={closed}
       onSend={composerSend}
       onPostpone={composerPostpone}
-      onClose={() => setComposer(null)}
+      // A new message is kept on the node as it is written; a stashed one being edited is kept by Save.
+      onChange={composer?.target.kind === "message" ? undefined : composerChange}
+      onDiscard={composer?.target.kind === "message" ? undefined : composerDiscard}
+      onClose={closeComposer}
     />
     {preview && (
       <ImageLightbox
