@@ -133,7 +133,8 @@ screenshot is this session as a chat):
 - **Fork a session** — branch a conversation in two from the sessions list or the session header:
   name the fork, and it launches beside the original with the same folder and settings, picking up
   its history (`claude --resume <id> --fork-session`). The original keeps running, untouched. Forks
-  nest under their parent in the sessions list, and each one's header links back to it.
+  nest under their parent in the sessions list, and each one's header links back to it. Drag a
+  nested session up or down to rearrange it among the others under the same parent.
 - **Projects** — name a project, give it a colour, and link the folders it spans (any number,
   unrelated to each other). Projects head both session views: grouped, the folder groups sit under
   their project; flat, the sessions themselves do, with no folder headings in between. A project

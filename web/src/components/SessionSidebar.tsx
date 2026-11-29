@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Project, ProjectGroup, SessionInfo } from "@/types";
 import { sessionColor } from "@/lib/sessionColors";
-import { forkDescendants, forkTree, parentOf, type ForkNode } from "@/lib/sessionTree";
+import { childLists, forkDescendants, forkTree, parentOf, type ForkNode } from "@/lib/sessionTree";
 import {
   groupForSession,
   groupIdsAfterMove,
@@ -24,6 +24,7 @@ import {
   dirKey,
   loadSessionOrder,
   move,
+  placeBlock,
   pinAfterMove,
   saveSessionOrder,
   sortFolderSessions,
@@ -130,6 +131,30 @@ export interface SessionReveal {
 const unfoldedFor = new Map<string, number>();
 
 /**
+ * What a drag needs from a list of rows. A list holds several blocks you can arrange: its top-level
+ * rows (`rootIds`), and the sessions nested directly under each parent (`children`, keyed by the
+ * parent's id) -- a nested session moves among its siblings, since anywhere else it would no longer
+ * be under its parent. `sortedIds` is every row of the list in its current order, which a drop
+ * rewrites as a whole (see placeBlock) so the blocks it didn't touch keep their places.
+ */
+type Arrangeable = { rootIds: string[]; children: Map<string, string[]>; sortedIds: string[] };
+
+function arrangeable(sorted: SessionInfo[], nodes: ForkNode[]): Arrangeable {
+  return {
+    rootIds: nodes.filter((n) => n.depth === 0).map((n) => n.session.id),
+    children: childLists(nodes),
+    sortedIds: sorted.map((s) => s.id),
+  };
+}
+
+/**
+ * The drag list a block of rows uses: the list's own key for its top-level rows, and the key plus the
+ * parent for the sessions nested under one -- so a nested row can't be dropped among another
+ * parent's, or among the top-level rows. A newline can't appear in a path or a session id.
+ */
+const blockKey = (list: string, parent: string | null) => (parent ? `${list}\n${parent}` : list);
+
+/**
  * One virtual folder ready to draw: the group itself, the sessions filed into it, and the same fork
  * tree and drag list a folder group carries — so the rows inside a box you filled by hand and a box
  * a path filled are drawn by exactly the same code.
@@ -141,8 +166,7 @@ type VirtualGroup = {
   count: number;
   items: SessionInfo[];
   nodes: ForkNode[];
-  rootIds: string[];
-};
+} & Arrangeable;
 
 // Grouped-vs-flat is a per-browser view preference, kept client-side like the session order.
 const GROUPED_KEY = "hangar.sessionsGrouped";
@@ -1766,8 +1790,11 @@ export function SessionSidebar({
 
   // Drop of a dragged row: rewrite that folder's order from what is on screen, so every row in it
   // gets an explicit place. A session created later isn't in the list and lands back on top.
-  const reorderFolder = (list: string, from: number, to: number, ids: string[]) =>
-    setOrder((prev) => saveSessionOrder({ ...prev, [list]: move(ids, from, to) }, aliveIds(), node));
+  // `ids` is the block the row moved in, `all` every row of the list.
+  const reorderFolder = (list: string, from: number, to: number, ids: string[], all: string[]) =>
+    setOrder((prev) =>
+      saveSessionOrder({ ...prev, [list]: placeBlock(all, move(ids, from, to)) }, aliveIds(), node)
+    );
 
   const toggleForks = (id: string) =>
     setCollapsedForks((prev) => {
@@ -1881,23 +1908,22 @@ export function SessionSidebar({
   }, [visibleSessions, projects]);
 
   // The grouped list, built once: pins first, then the hand-arranged order, then newest-first for
-  // anything the user hasn't placed. `rootIds` is the drag list — top-level rows only, since a fork
-  // is drawn under its parent wherever the parent sits — and a drop rewrites exactly that list.
+  // anything the user hasn't placed. The drag lists are its top-level rows and, under each parent,
+  // that parent's nested rows (see Arrangeable): a fork is drawn under its parent wherever the parent
+  // sits, so it only moves among its siblings.
   const groups = useMemo(
     () =>
       groupByFolder(filed.rest).map((g) => {
         const key = dirKey(g.dir);
-        const nodes = forkTree(
-          sortFolderSessions(g.items.map(({ item }) => item), pinned, order[key]),
-          collapsedForks
-        );
+        const sorted = sortFolderSessions(g.items.map(({ item }) => item), pinned, order[key]);
+        const nodes = forkTree(sorted, collapsedForks);
         return {
           dir: g.dir,
           key,
           count: g.items.length,
           items: g.items.map(({ item }) => item),
           nodes,
-          rootIds: nodes.filter((n) => n.depth === 0).map((n) => n.session.id),
+          ...arrangeable(sorted, nodes),
         };
       }),
     [filed, pinned, order, collapsedForks]
@@ -1916,14 +1942,15 @@ export function SessionSidebar({
           p.groups.map((group) => {
             const items = filed.byGroup.get(group.id) ?? [];
             const key = `group:${group.id}`;
-            const nodes = forkTree(sortFolderSessions(items, pinned, order[key]), collapsedForks);
+            const sorted = sortFolderSessions(items, pinned, order[key]);
+            const nodes = forkTree(sorted, collapsedForks);
             return {
               group,
               key,
               count: items.length,
               items,
               nodes,
-              rootIds: nodes.filter((n) => n.depth === 0).map((n) => n.session.id),
+              ...arrangeable(sorted, nodes),
             };
           }),
         ])
@@ -1961,12 +1988,13 @@ export function SessionSidebar({
     () =>
       sectionsByProject(filed.rest, projects, (s) => s.workingDirectory).map((sec) => {
         const key = `project:${sec.project?.id ?? ""}`;
-        const nodes = forkTree(sortFolderSessions(sec.items, pinned, order[key]), collapsedForks);
+        const sorted = sortFolderSessions(sec.items, pinned, order[key]);
+        const nodes = forkTree(sorted, collapsedForks);
         return {
           ...sec,
           key,
           nodes,
-          rootIds: nodes.filter((n) => n.depth === 0).map((n) => n.session.id),
+          ...arrangeable(sorted, nodes),
         };
       }),
     [filed, pinned, projects, order, collapsedForks]
@@ -1974,11 +2002,11 @@ export function SessionSidebar({
 
   // Every arrangeable list on screen, by its key, so a drop can find the row order it is rewriting
   // without caring which view produced it. Grouped keys are paths, flat keys are "project:<id>".
-  const rootIdsByList = useMemo(() => {
-    const map: Record<string, string[]> = {};
-    for (const g of groups) map[g.key] = g.rootIds;
-    for (const sec of flatSections) map[sec.key] = sec.rootIds;
-    for (const gs of virtualGroups.values()) for (const g of gs) map[g.key] = g.rootIds;
+  const listsByKey = useMemo(() => {
+    const map: Record<string, Arrangeable> = {};
+    for (const g of groups) map[g.key] = g;
+    for (const sec of flatSections) map[sec.key] = sec;
+    for (const gs of virtualGroups.values()) for (const g of gs) map[g.key] = g;
     return map;
   }, [groups, flatSections, virtualGroups]);
 
@@ -2118,17 +2146,20 @@ export function SessionSidebar({
   const editingProject = editing?.id ? projects.find((p) => p.id === editing.id) ?? null : null;
 
   // Drag-to-reorder within one list — a folder group in the grouped view, a project section in the
-  // flat one. The list key scopes the drag, so a row can't be dropped into a list it isn't part of.
-  const dnd = useDragReorder((from, to, list) => {
-    const ids = rootIdsByList[list];
-    if (!ids) return;
+  // flat one. The list key scopes the drag, so a row can't be dropped into a list it isn't part of;
+  // a nested row's key also names its parent (see blockKey), keeping it among its siblings.
+  const dnd = useDragReorder((from, to, block) => {
+    const [list, parent] = block.split("\n");
+    const arranged = listsByKey[list];
+    const ids = parent ? arranged?.children.get(parent) : arranged?.rootIds;
+    if (!arranged || !ids) return;
     // Pins outrank the manual order, so a row dropped on the other side of the pinned block would
     // be sorted straight back where it came from. It carries its pin across instead — see
     // pinAfterMove — which is what makes the drop stick.
     const id = ids[from];
     const pin = pinAfterMove(ids, from, to, pinned);
     if (id && pin !== pinned.has(id)) togglePin(id, pin);
-    reorderFolder(list, from, to, ids);
+    reorderFolder(list, from, to, ids, arranged.sortedIds);
   });
 
   /**
@@ -2449,9 +2480,8 @@ export function SessionSidebar({
   const renderRow = (
     { session: s, depth, hasChildren, hiddenCount }: ForkNode,
     showPath: boolean,
-    // Drag-to-reorder props for this row, plus whether it's the row a drag is hovering. Only passed
-    // in grouped mode, and only for top-level rows: a fork is drawn under its parent wherever the
-    // parent sits, so it has no place of its own to drag to.
+    // Drag-to-reorder props for this row, plus whether it's the row a drag is hovering (see rowDrag:
+    // a nested row moves only among the rows under the same parent).
     drag?: { props: Record<string, unknown>; over: boolean },
     // Depth of the header this row hangs off, for the keyboard tree — the row's own fork depth is
     // added to it, so ← walks out of a branch and then on out of the folder above it.
@@ -2522,10 +2552,10 @@ export function SessionSidebar({
     return (
       <div
         key={s.id}
-        // Two drags start here: reorder within this list (top-level rows only — a fork is drawn
-        // under its parent, so it has no place of its own to move to) and file into a virtual
-        // folder, which any row can do. Neither may start while the row is being renamed: the
-        // rename box has to stay selectable with the mouse.
+        // Two drags start here: reorder within this list (a nested row among its siblings only,
+        // since it is drawn under its parent) and file into a virtual folder, which any row can
+        // do. Neither may start while the row is being renamed: the rename box has to stay
+        // selectable with the mouse.
         {...mergeProps(drag?.props, editingId === s.id ? undefined : sessionDnd.rowProps(s.id))}
         // A session with forks folds like a directory but is still a session Enter opens, hence
         // `expandable` rather than `isDir`. `current` is where the arrows resume from when focus
@@ -2858,6 +2888,21 @@ export function SessionSidebar({
   };
 
   /**
+   * Drag-to-reorder props for one row of list `key`: a top-level row moves among the list's other
+   * top-level rows, a nested one among the rows nested under the same parent. Rows are draggable only
+   * while nothing in them is being renamed: the rename box has to stay selectable with the mouse.
+   */
+  const rowDrag = (n: ForkNode, key: string, list: Arrangeable) => {
+    if (editingId === n.session.id) return undefined;
+    const parent = n.depth > 0 ? parentOf(n.session) : null;
+    const ids = parent ? list.children.get(parent) : list.rootIds;
+    const i = ids?.indexOf(n.session.id) ?? -1;
+    if (i < 0) return undefined;
+    const block = blockKey(key, parent);
+    return { props: dnd.rowProps(i, block), over: dnd.isOver(i, block) };
+  };
+
+  /**
    * The rows of one folder group: its fork tree, in the order the list was arranged into.
    *
    * `indent` is a step in, taken when there is a header of their own above them — a folder group's,
@@ -2866,7 +2911,7 @@ export function SessionSidebar({
    * a row's name starts in the column of the chevron of a box sitting beside it.
    */
   const renderGroupRows = (
-    g: { key: string; nodes: ForkNode[]; rootIds: string[] },
+    g: { key: string; nodes: ForkNode[] } & Arrangeable,
     indent = "pl-[18px]",
     // Depth of the header above these rows in the keyboard tree — see renderRow.
     base = 0
@@ -2878,18 +2923,14 @@ export function SessionSidebar({
     <div className={cn("mt-0.5", indent)}>
       {/* A fork always shares its parent's folder, so nesting inside the group is the same
           tree the flat list shows — just scoped to this folder. */}
-      {g.nodes.map((n) => {
-        const i = g.rootIds.indexOf(n.session.id);
-        // Rows are draggable only while nothing in them is being renamed: the rename box has
-        // to stay selectable with the mouse.
-        const draggable = i >= 0 && editingId !== n.session.id;
-        return renderRow(
+      {g.nodes.map((n) =>
+        renderRow(
           n,
           false,
-          draggable ? { props: dnd.rowProps(i, g.key), over: dnd.isOver(i, g.key) } : undefined,
+          rowDrag(n, g.key, g),
           base
-        );
-      })}
+        )
+      )}
     </div>
   );
 
@@ -3020,20 +3061,17 @@ export function SessionSidebar({
     const key = `project:${project?.id ?? ""}`;
     const sec = flatSections.find((x) => x.key === key);
     const nodes = sec?.nodes ?? forkTree(sortPinnedFirst(fallback, pinned), collapsedForks);
-    const rootIds = sec?.rootIds ?? [];
-    return nodes.map((n) => {
-      const i = rootIds.indexOf(n.session.id);
-      const draggable = i >= 0 && editingId !== n.session.id;
-      return renderRow(
+    return nodes.map((n) =>
+      renderRow(
         n,
         // Under a project heading the path is a line per row saying what the heading already says.
         // It stays where nothing above the row does: the "No project" section, and the plain list.
         !project,
-        draggable ? { props: dnd.rowProps(i, key), over: dnd.isOver(i, key) } : undefined,
+        sec ? rowDrag(n, key, sec) : undefined,
         // A heading above them, or nothing at all — the plain list's rows are its own top level.
         projects.length > 0 ? 1 : 0
-      );
-    });
+      )
+    );
   };
 
   // The toolbar's actions, in the order they give way to the "more" menu: from the end.

@@ -83,6 +83,22 @@ export function forkTree(sessions: SessionInfo[], collapsed?: ReadonlySet<string
 }
 
 /**
+ * The rows drawn directly under each parent in a flattened tree, in drawn order: the lists a nested
+ * session can be dragged around in. A folded parent draws none, so it has no list here.
+ */
+export function childLists(nodes: readonly ForkNode[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const n of nodes) {
+    const parent = n.depth > 0 ? parentOf(n.session) : null;
+    if (!parent) continue;
+    const ids = out.get(parent);
+    if (ids) ids.push(n.session.id);
+    else out.set(parent, [n.session.id]);
+  }
+  return out;
+}
+
+/**
  * Every session nested under `id`, at any depth, parents before their own children.
  *
  * The tree a row is drawn with is built from the sessions currently on screen; this is built from

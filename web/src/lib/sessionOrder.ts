@@ -9,6 +9,20 @@ export function move<T>(arr: T[], from: number, to: number): T[] {
 }
 
 /**
+ * A list's whole order once one block of rows in it -- a parent's nested sessions, or the list's
+ * top-level rows -- has been rearranged. `all` is every row of the list as it is sorted now, `moved`
+ * the block in its new order: each slot the block held in `all` takes the next of `moved`, so every
+ * row outside the block keeps exactly the rank it had. Writing only the block back would leave the
+ * rest unranked, and an unranked row sorts back to newest-first -- dragging a parent would shuffle
+ * the sessions nested under every other row in the list.
+ */
+export function placeBlock(all: readonly string[], moved: readonly string[]): string[] {
+  const block = new Set(moved);
+  let k = 0;
+  return all.map((id) => (block.has(id) ? moved[k++] : id));
+}
+
+/**
  * Grouping key for a working directory. Windows paths are case-insensitive and mix separators, so the
  * same folder can arrive as both `C:\a\b` and `c:/a/b` (e.g. a `--continue` relaunch) — normalize
  * case, separators and any trailing slash so those collapse into one group instead of duplicating it.
