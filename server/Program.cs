@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Text.Json;
 using Hangar.Pty;
 using Hangar.Server.Auth;
@@ -7,6 +8,7 @@ using Hangar.Server.FileSystem;
 using Hangar.Server.Logging;
 using Hangar.Server.Push;
 using Hangar.Server.Sessions;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
@@ -413,8 +415,26 @@ internal static class Program
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Nodes.NodeMesh>());
         builder.Services.ConfigureHttpJsonOptions(o =>
             o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
+        // Compressed answers, for a phone or another node on a slow link: a long chat's first read is over a
+        // megabyte of JSON, the UI's script bundle as much again, and both shrink several times over. Only the
+        // text types (the middleware's defaults: JSON, HTML, script, CSS); a file's raw bytes, images and a
+        // byte range pass as they are, and so does a peer's answer that comes through here compressed already.
+        // Over HTTPS too, which the middleware leaves off for fear of BREACH: that needs another site's page
+        // to send requests carrying the user's login, and here the login is a bearer token the page adds
+        // itself, never a cookie the browser would attach for someone else.
+        builder.Services.AddResponseCompression(o =>
+        {
+            o.EnableForHttps = true;
+            o.Providers.Add<BrotliCompressionProvider>();
+            o.Providers.Add<GzipCompressionProvider>();
+        });
+        builder.Services.Configure<BrotliCompressionProviderOptions>(o =>
+            o.Level = CompressionLevel.Fastest);
+        builder.Services.Configure<GzipCompressionProviderOptions>(o =>
+            o.Level = CompressionLevel.Fastest);
 
         var app = builder.Build();
+        app.UseResponseCompression();
         app.UseWebSockets();
         app.UseMiddleware<TokenAuthMiddleware>();
         MapEndpoints(app);
