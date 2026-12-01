@@ -1138,6 +1138,11 @@ public sealed class SessionManager : IDisposable
             $"\x1b[200~{new string(t.Replace("\r\n", "\n").Where(c => !char.IsControl(c) || c is '\n' or '\t').ToArray())}\x1b[201~");
         try
         {
+            // Claude Code reads an Enter straight after a backslash as "break the line here" -- it drops
+            // the backslash and inserts a newline instead of submitting -- so a message ending in one (a
+            // Windows folder path) would sit unsent. A space after it gives the Enter something else to
+            // follow. The browser's TerminalPane.sendMessage does the same.
+            if (text.EndsWith('\\')) text += " ";
             if (!string.IsNullOrWhiteSpace(text)) await term.WriteAsync(Paste(text), ct);
             foreach (var path in imagePaths) await term.WriteAsync(Paste(path), ct);
             // Claude Code reads a pasted image in the background and swaps in an "[Image #N]" chip; an

@@ -210,6 +210,18 @@ function controlFrame(data: string): ControlFrame | null {
   }
 }
 
+/**
+ * A message as pasted ahead of its Enter. Claude Code's input box reads an Enter straight after a
+ * backslash as "break the line here": it deletes the backslash and inserts a newline instead of
+ * submitting. So a message ending in one -- a Windows folder path, typically -- sat in the box with
+ * its last character gone and the cursor on an empty line under it. A space after the backslash
+ * gives the Enter something else to follow, and the backslash goes through as written. The server's
+ * SendMessageAsync does the same for what it sends.
+ */
+function clearOfBackslash(text: string): string {
+  return text.endsWith("\\") ? `${text} ` : text;
+}
+
 export interface TerminalPaneHandle {
   // True while the terminal socket is open and can accept input.
   isReady: () => boolean;
@@ -447,7 +459,7 @@ export const TerminalPane = forwardRef<
         const enc = new TextEncoder();
         // Bracketed paste keeps any embedded newlines literal; the separate trailing \r is the one
         // submit — sending raw \n/\r inside the text would split one message into several prompts.
-        if (text) ws.send(enc.encode(`\x1b[200~${text}\x1b[201~`));
+        if (text) ws.send(enc.encode(`\x1b[200~${clearOfBackslash(text)}\x1b[201~`));
         for (const p of imagePaths) ws.send(enc.encode(`\x1b[200~${p}\x1b[201~`));
         // Let Claude Code finish ingesting any pasted image before we submit, or the Enter is lost.
         if (imagePaths.length) await new Promise((r) => setTimeout(r, IMAGE_SETTLE_MS));
