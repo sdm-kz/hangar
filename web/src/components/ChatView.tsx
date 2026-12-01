@@ -1617,7 +1617,7 @@ function Composer({
                 ? "Answer Claude's question first"
                 : busy
                   ? "Claude is working. A message sent now waits for it"
-                  : "Message Claude: / for commands, @ for files"
+                  : "Message Claude: / for commands, @ for files, # for sessions"
             }
             data-chat-composer
             {...slash.inputProps}

@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
-import { File as FileIcon, Folder, Loader2, TerminalSquare } from "lucide-react";
-import type { FileEntry, SlashCommand } from "@/types";
+import { File as FileIcon, Folder, Loader2, MessagesSquare, TerminalSquare } from "lucide-react";
+import type { FileEntry, SessionInfo, SlashCommand } from "@/types";
 import { useApi } from "@/lib/node";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { commandRanges, insertCommand, rankCommands, SLASH_WORD, slashToken, startsWithQuery, type SlashRange } from "@/lib/slash";
 import { insertMention, mentionLookup, mentionText, mentionToken, rankFiles } from "@/lib/mention";
+import {
+  insertSessionMention,
+  mentionableSessions,
+  rankSessions,
+  SESSION_WORD,
+  sessionRanges,
+  sessionToken,
+} from "@/lib/sessionMention";
+import { sessionColor } from "@/lib/sessionColors";
 
 // How long the command list is trusted before it is read again (a skill added in the meantime).
 const COMMANDS_TTL_MS = 30_000;
 // How long typing has to pause before the files are looked for: a search walks the session's folder.
 const MENTION_DEBOUNCE_MS = 120;
+// How long the list of sessions is trusted before a new "#" reads it again: they come and go.
+const SESSIONS_TTL_MS = 5_000;
 
 export interface SlashInput {
   commands: SlashCommand[] | null;
@@ -25,8 +36,17 @@ export interface SlashInput {
   mentioning: boolean;
   /** Put the file in place of the mention being typed: a space after a file, none after a folder. */
   completeFile: (e: FileEntry) => void;
-  /** The known commands in the text, to be marked in the box (see {@link SlashTextarea}). */
-  highlights: SlashRange[];
+  /**
+   * The running sessions for a "#" being typed, best first — null while there is none, or before the
+   * sessions have been read.
+   */
+  sessions: SessionInfo[] | null;
+  /** A "#" is being typed: the list, when open, is of sessions. */
+  mentioningSession: boolean;
+  /** Put the session's name in place of the mention being typed, with a space after it. */
+  completeSession: (s: SessionInfo) => void;
+  /** The known commands and sessions in the text, to be marked in the box (see {@link SlashTextarea}). */
+  highlights: (SlashRange & { kind?: "session" })[];
   open: boolean;
   active: number;
   /** Enter takes the highlighted suggestion rather than doing what Enter does in the box. */
@@ -58,6 +78,9 @@ export interface SlashInput {
  * File suggestions too, for an "@" typed the way Claude Code's own box takes one: the session's folder
  * (or the folder typed so far) listed, or a bare name looked for anywhere under it. What goes in is a
  * path relative to the session's folder, which Claude reads when the message arrives.
+ *
+ * And session suggestions, for a "#": the other sessions running on the same node, by name — the name
+ * Claude reaches one by with its SendMessage tool (see lib/sessionMention.ts).
  */
 export function useSlashInput(
   sessionId: string,
@@ -78,6 +101,11 @@ export function useSlashInput(
   const query = token?.query ?? null;
   const mention = useMemo(() => (token ? null : mentionToken(text, at)), [token, text, at]);
   const mentionQuery = mention?.query ?? null;
+  const sessionMention = useMemo(
+    () => (token || mention ? null : sessionToken(text, at)),
+    [token, mention, text, at]
+  );
+  const sessionQuery = sessionMention?.query ?? null;
   // The list is wanted for the suggestions, and for marking the commands already in the text — a draft
   // brought back, a message opened for editing — which nothing typed asked for.
   const wanted = query !== null || SLASH_WORD.test(text);
@@ -169,6 +197,41 @@ export function useSlashInput(
       clearTimeout(timer);
     };
   }, [mentionQuery, api, sessionId]);
+  // The sessions a "#" can name, read from the node when one is typed (or one is in the text already, to
+  // be marked), and again when a new one is begun once the last read is a few seconds old.
+  const [others, setOthers] = useState<SessionInfo[] | null>(null);
+  const othersAt = useRef(0);
+  const typingSession = sessionQuery !== null;
+  const sessionsWanted = typingSession || SESSION_WORD.test(text);
+  useEffect(() => {
+    if (!sessionsWanted || Date.now() - othersAt.current < SESSIONS_TTL_MS) return;
+    othersAt.current = Date.now();
+    let stale = false;
+    let settled = false;
+    api
+      .listSessions()
+      .then((list) => {
+        if (!stale) setOthers(mentionableSessions(list, sessionId));
+      })
+      .catch(() => {
+        // A node that dropped: no suggestions, and typing goes on.
+        if (!stale) setOthers((cur) => cur ?? []);
+      })
+      .finally(() => {
+        settled = true;
+      });
+    return () => {
+      stale = true;
+      // Dropped before it answered: the next "#" asks again rather than waiting out the TTL.
+      if (!settled) othersAt.current = 0;
+    };
+  }, [sessionsWanted, typingSession, api, sessionId]);
+  const sessionMatches = useMemo(
+    () => (sessionQuery === null || !others ? [] : rankSessions(others, sessionQuery)),
+    [others, sessionQuery]
+  );
+  const sessions = sessionQuery === null || !others ? null : sessionMatches;
+
   const files = mentionQuery === null ? null : (found?.entries ?? null);
   // The files shown are for what is typed now, not the last thing typed before it.
   const filesCurrent = found?.query === mentionQuery;
@@ -178,17 +241,27 @@ export function useSlashInput(
   useEffect(() => {
     setActive(0);
     setChosen(false);
-  }, [query, mentionQuery]);
+  }, [query, mentionQuery, sessionQuery]);
 
-  const highlights = useMemo(() => (commands ? commandRanges(text, commands) : []), [text, commands]);
+  const highlights = useMemo(() => {
+    const marks: (SlashRange & { kind?: "session" })[] = commands ? commandRanges(text, commands) : [];
+    if (others) for (const r of sessionRanges(text, others)) marks.push({ ...r, kind: "session" });
+    return marks.sort((a, b) => a.start - b.start);
+  }, [text, commands, others]);
 
   const mentioning = mentionQuery !== null;
+  const mentioningSession = sessionQuery !== null;
   const open =
     text !== closedOn &&
-    (mentioning ? files === null || files.length > 0 : query !== null && (matches.length > 0 || !commands));
-  const count = mentioning ? (files?.length ?? 0) : matches.length;
+    (mentioning
+      ? files === null || files.length > 0
+      : mentioningSession
+        ? sessions === null || sessions.length > 0
+        : query !== null && (matches.length > 0 || !commands));
+  const count = mentioning ? (files?.length ?? 0) : mentioningSession ? (sessions?.length ?? 0) : matches.length;
   const current = Math.min(active, Math.max(0, count - 1));
-  const pick = open && !mentioning ? matches[current] : undefined;
+  const pick = open && !mentioning && !mentioningSession ? matches[current] : undefined;
+  const sessionPick = open && mentioningSession ? sessions?.[current] : undefined;
   // Only from files read for what is typed now: one left from a keystroke ago (web/ while web/src/ is
   // read) would put back less than is there.
   const filePick = open && mentioning && filesCurrent ? files?.[current] : undefined;
@@ -196,9 +269,15 @@ export function useSlashInput(
   // meant by a whole command typed out — /new is not /fork — so Enter takes it only when it starts with
   // what was typed, or was picked with the arrows. A file is taken unless it is what is typed already —
   // but not for a bare "@", which Enter sends as it is unless a file was picked with the arrows.
+  // A session likewise: only one whose name starts with what is typed (a "#123" is an issue as often as
+  // not), or one picked with the arrows.
   const enterCompletes = filePick
     ? mentionText(filePick) !== mentionQuery && (chosen || mentionQuery !== "")
-    : !!pick && query !== pick.name && (chosen || startsWithQuery(pick, query ?? ""));
+    : sessionPick
+      ? sessionPick.name !== sessionQuery &&
+        (chosen ||
+          (!!sessionQuery && sessionPick.name.toLowerCase().startsWith(sessionQuery.toLowerCase())))
+      : !!pick && query !== pick.name && (chosen || startsWithQuery(pick, query ?? ""));
   const listId = `${id}-slash`;
   const optionId = (i: number) => `${id}-slash-${i}`;
 
@@ -224,6 +303,11 @@ export function useSlashInput(
     const { text: next, caret: end } = insertMention(text, mention, caret, e);
     put(next, end, !e.isDir);
   };
+  const completeSession = (s: SessionInfo) => {
+    if (!sessionMention) return;
+    const { text: next, caret: end } = insertSessionMention(text, sessionMention, caret, s);
+    put(next, end, true);
+  };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!open || e.nativeEvent.isComposing) return false;
@@ -248,8 +332,14 @@ export function useSlashInput(
       completeFile(filePick);
       return true;
     }
-    // The files are still being read: Tab waits for them rather than taking the focus out of the box.
-    if (mentioning && e.key === "Tab") {
+    if (sessionPick && takes) {
+      e.preventDefault();
+      completeSession(sessionPick);
+      return true;
+    }
+    // The files (or sessions) are still being read: Tab waits for them rather than taking the focus out
+    // of the box.
+    if ((mentioning || mentioningSession) && e.key === "Tab") {
       e.preventDefault();
       return true;
     }
@@ -269,6 +359,9 @@ export function useSlashInput(
     files,
     mentioning,
     completeFile,
+    sessions,
+    mentioningSession,
+    completeSession,
     highlights,
     open,
     active: current,
@@ -302,8 +395,59 @@ export function SlashSuggestions({ slash, className }: { slash: SlashInput; clas
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${slash.active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [slash.active, slash.matches, slash.files]);
+  }, [slash.active, slash.matches, slash.files, slash.sessions]);
   if (!slash.open) return null;
+  if (slash.mentioningSession)
+    return (
+      <div
+        ref={listRef}
+        id={slash.listId}
+        role="listbox"
+        className={cn(
+          "absolute inset-x-0 bottom-full z-30 mb-2 max-h-72 overflow-y-auto overflow-x-hidden rounded-lg border bg-background p-1 shadow-lg",
+          className
+        )}
+      >
+        {!slash.sessions ? (
+          <p className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" /> Looking for sessions…
+          </p>
+        ) : (
+          slash.sessions.map((s, i) => {
+            const color = sessionColor(s.color);
+            return (
+              <div
+                key={s.id}
+                id={slash.optionId(i)}
+                data-index={i}
+                role="option"
+                aria-selected={i === slash.active}
+                title={`${s.name} — ${s.workingDirectory}`}
+                // mousedown, not click: taking the pick must not take the focus out of the box first.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  slash.completeSession(s);
+                }}
+                className={cn(
+                  "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm",
+                  i === slash.active ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+                )}
+              >
+                <MessagesSquare
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  style={color ? { color } : undefined}
+                />
+                <span className="shrink-0 truncate">{s.name}</span>
+                {/* Its folder, for two sessions of one name: cut from the left, where it says least. */}
+                <span dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs text-muted-foreground">
+                  <bdi>{s.workingDirectory}</bdi>
+                </span>
+              </div>
+            );
+          })
+        )}
+      </div>
+    );
   if (slash.mentioning)
     return (
       <div
@@ -499,9 +643,17 @@ export function SlashTextarea({
   if (shown) {
     let at = 0;
     for (const m of marks) {
+      // One inside another (a command in a quoted session name): the outer mark has it already.
+      if (m.start < at) continue;
       if (m.start > at) parts.push(text.slice(at, m.start));
       parts.push(
-        <mark key={m.start} className="rounded-[3px] bg-sky-500/20 text-transparent dark:bg-sky-400/25">
+        <mark
+          key={m.start}
+          className={cn(
+            "rounded-[3px] text-transparent",
+            m.kind === "session" ? "bg-violet-500/20 dark:bg-violet-400/25" : "bg-sky-500/20 dark:bg-sky-400/25"
+          )}
+        >
           {text.slice(m.start, m.end)}
         </mark>
       );

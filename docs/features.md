@@ -100,7 +100,12 @@ screenshot is this session as a chat):
   switches to it when sent. Typing `@` suggests files, as Claude Code's own box does: the session's
   folder listed (a folder taken goes on into it), or a name looked for anywhere under it; the file goes
   in as `@path`, relative to the session's folder (quoted when it has a space), for Claude to read when
-  the message arrives. The same boxes take it. Under the box: the model and how full the context window is. That comes
+  the message arrives. The same boxes take it. Typing `#` suggests the other sessions running on the
+  same node (its folder beside each name); the one taken goes in as `#name` (`#"name"` when it has a
+  space) and is tinted. The message goes as typed: every session Hangar launches has a line appended to
+  its system prompt (`--append-system-prompt`) saying a `#name` is another session, which Claude reaches
+  by that name with its `SendMessage` tool — the name it was launched with (`--name`) and renamed to. A
+  session started before that learns it at its next restart. Under the box: the model and how full the context window is. That comes
   from a status line Hangar gives each session it launches (`--settings`, so `~/.claude/settings.json`
   is untouched, and only when neither you nor the project has a status line of your own) — the terminal shows it too, as
   "Opus 5.5 · 24% context". A session started before that shows its tokens in context instead of the

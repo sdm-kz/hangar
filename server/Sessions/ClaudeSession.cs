@@ -387,6 +387,23 @@ public sealed class ClaudeSession : IDisposable
         return env;
     }
 
+    /// <summary>
+    /// Appended to every session's system prompt: the web UI's message boxes suggest the other running
+    /// sessions after a <c>#</c> (web/src/lib/sessionMention.ts) and put in the name, which is the one
+    /// Claude knows each by (<c>--name</c>, and <c>/rename</c> on a rename) and so the one its SendMessage
+    /// tool takes. The message is left as typed; this is how Claude knows what the <c>#</c> means.
+    /// <para>No double quote, ampersand, caret, percent or angle bracket in it: a launch through
+    /// <c>cmd.exe /c</c> reads the command line by rules of its own, and those are its special
+    /// characters.</para>
+    /// </summary>
+    internal const string SessionMentionPrompt =
+        "Hangar: in the user's messages, a # followed directly by a name (#auth-refactor, or a name with " +
+        "spaces in it written in double quotes right after the #) mentions another Claude Code session " +
+        "running in Hangar on this machine, by its session name. To talk to that session, use your " +
+        "SendMessage tool with that name as the recipient; ListAgents lists the live sessions. Both may be " +
+        "deferred tools that need loading first. A # followed by a number is usually an issue or pull " +
+        "request, not a session.";
+
     /// <remarks>
     /// Every value that can come from a caller — a name, a model, a session id to resume, the prompt — is
     /// kept from being read as a flag of its own. claude parses its command line with commander, which
@@ -445,6 +462,8 @@ public sealed class ClaudeSession : IDisposable
             args.Add("--remote-control=" + Name); // names the Remote Control session shown in the app
         // Also set the display name shown in the session picker / terminal title.
         args.Add("--name=" + Name);
+        // What a "#name" typed in the web UI's message boxes means (see SessionMentionPrompt).
+        args.Add("--append-system-prompt=" + SessionMentionPrompt);
         if (Model is not null && IsValidModel(Model))
             args.Add("--model=" + Model);
         // A status line that reports the model and context use back to us, for the chat view.
