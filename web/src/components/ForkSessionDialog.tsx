@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
-import { chatViewOf, setChatView } from "@/lib/chatView";
+import { chatViewOf, focusNewChat, setChatView } from "@/lib/chatView";
 import { sessionKey, useApi, useNodeId } from "@/lib/node";
 import type { SessionInfo } from "@/types";
 import {
@@ -59,6 +59,8 @@ export function ForkSessionDialog({
   const [name, setName] = useState(() => suggestName(parent, sessions));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Closed by the fork going through, rather than cancelled: the keyboard then goes to the fork's chat.
+  const forked = useRef(false);
 
   // Re-suggest when the dialog is pointed at a different session (fork one, then fork another).
   useEffect(() => {
@@ -76,6 +78,7 @@ export function ForkSessionDialog({
       // Before the fork is shown, so it opens on the view its parent shows here — in this browser and,
       // through the session's saved state, in the others.
       setChatView(sessionKey(nodeId, s.id), chatViewOf(sessionKey(nodeId, parent.id)));
+      forked.current = true;
       onForked(s);
       onClose();
     } catch (err) {
@@ -87,7 +90,12 @@ export function ForkSessionDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent
+        className="max-w-md"
+        onCloseAutoFocus={(e) => {
+          if (forked.current) focusNewChat(e);
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <GitFork className="size-4" /> Fork session

@@ -49,6 +49,20 @@ export function carryChatView(from: string, to: string) {
   if (on !== null) writeLocal(to, on);
 }
 
+/**
+ * A dialog that started a session, closing: the keyboard to the session's chat, if it opened on one. The
+ * chat's message box focuses itself as it mounts, but the dialog is still up then and keeps the focus,
+ * and on closing hands it back to whatever had it before: the button that opened it, if that is still
+ * there, else nothing, and the keys go nowhere. For the dialog's `onCloseAutoFocus`. Not on a phone,
+ * where focus pops the keyboard up over the chat.
+ */
+export function focusNewChat(e: Event) {
+  const box = document.querySelector<HTMLTextAreaElement>("[data-chat-composer]");
+  if (!box || window.matchMedia?.("(pointer: coarse)").matches) return;
+  e.preventDefault();
+  box.focus();
+}
+
 /** The view the next new session starts in. */
 export function newSessionChat(): boolean {
   try {

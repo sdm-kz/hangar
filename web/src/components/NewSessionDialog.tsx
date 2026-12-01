@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GrowingTextarea } from "./GrowingTextarea";
 import { ApiError } from "@/lib/api";
 import { sessionKey, useApi, useNodeId } from "@/lib/node";
-import { newSessionChat, setChatView, setNewSessionChat } from "@/lib/chatView";
+import { focusNewChat, newSessionChat, setChatView, setNewSessionChat } from "@/lib/chatView";
 import { NodePicker, type LaunchNode } from "./NodePicker";
 import { folderName } from "@/lib/recentFolders";
 import { cn } from "@/lib/utils";
@@ -136,6 +136,8 @@ export function NewSessionDialog({
   const [editing, setEditing] = useState<{ template: SessionTemplate | null } | null>(null);
 
   const [busy, setBusy] = useState(false);
+  // Closed by a session starting, rather than cancelled: the keyboard then goes to the new session's chat.
+  const created = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // Whether each tab's folder is there. A missing one is marked under its field; launching into it
   // first asks (`mkdirFor`, the folder the question is about) and then creates it.
@@ -257,6 +259,7 @@ export function NewSessionDialog({
     setInput("");
     setShowOptions(false);
     setChat(defaultChat ?? newSessionChat());
+    created.current = false;
     // Relaunching a remembered preset almost always means picking the work back up, so default to
     // continuing its conversation; a plain "New session" starts fresh. Some openers override this
     // (cloning a live session wants a fresh conversation alongside the original).
@@ -398,6 +401,7 @@ export function NewSessionDialog({
       // the session's saved state, in the others.
       setChatView(sessionKey(nodeId, s.id), chat);
       if (defaultChat === undefined) setNewSessionChat(chat);
+      created.current = true;
       onCreated(s);
       // Reset the transient fields for next time.
       setName("");
@@ -420,6 +424,9 @@ export function NewSessionDialog({
             // Prefilled with a folder (clone / "new session here") — keep the folder picker collapsed
             // instead of auto-focusing its input, which would pop the browser open over the whole form.
             if (preset?.workingDirectory || project) e.preventDefault();
+          }}
+          onCloseAutoFocus={(e) => {
+            if (created.current) focusNewChat(e);
           }}
         >
           <DialogHeader className="shrink-0">
