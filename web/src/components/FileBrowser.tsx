@@ -96,6 +96,8 @@ import {
 import { writeToClipboard } from "@/lib/clipboard";
 import { nativePath } from "@/lib/paths";
 import { CopyPathButton } from "./CopyPathButton";
+import { CommentButton, CommentCard, spotFor, type Spot } from "./PullReview";
+import { fileCommentLabel, fileCommentMessage, pickFileText, type FileCommentTarget } from "@/lib/fileComment";
 import { OverflowToolbar, type OverflowItem } from "./OverflowToolbar";
 import {
   ScrollJumpButtons,
@@ -280,9 +282,14 @@ export const FileBrowser = forwardRef<
     treeOnly?: boolean;
     onRefresh?: () => void;
     refreshToken?: number;
+    // Text for the chat's message box, the chat brought up to show it: where a comment on a selection
+    // in the preview goes to be sent with more. Without it the preview takes no comments.
+    onToChat?: (text: string) => void;
+    // The session is not running: a comment can still go into the message box, but not be sent now.
+    closed?: boolean;
   }
 >(function FileBrowser(
-  { sessionId, workingDirectory, gitFiles, tabs, previewOnly = false, previewPath, treeOnly: treeOnlyAsked = false, onRefresh, refreshToken = 0 },
+  { sessionId, workingDirectory, gitFiles, tabs, previewOnly = false, previewPath, treeOnly: treeOnlyAsked = false, onRefresh, refreshToken = 0, onToChat, closed = false },
   ref
 ) {
   const api = useApi();
@@ -1685,6 +1692,8 @@ export const FileBrowser = forwardRef<
               // it has a guard of its own that is asked about whenever the active file moves.
               guard={previewPath !== undefined ? tabs.guardFor(previewPath) : tabs.guardFor(EXPLORER_GUARD)}
               onOpenFile={(path) => void tabs.open(fileEntryFromPath(path), false)}
+              onToChat={onToChat}
+              closed={closed}
             />
           </div>
         )}
@@ -2500,6 +2509,8 @@ function FilePreview({
   onSaved,
   guard,
   onOpenFile,
+  onToChat,
+  closed = false,
 }: {
   sessionId: string;
   // Absolute working dir, for resolving the previewed file's server path (new-tab preview).
@@ -2520,6 +2531,9 @@ function FilePreview({
   guard?: React.MutableRefObject<PreviewGuard>;
   // Opens another file of the same root — where a name's declaration turned out to be.
   onOpenFile?: (path: string) => void;
+  // See FileBrowser's: where a comment on a selection goes to be sent with more.
+  onToChat?: (text: string) => void;
+  closed?: boolean;
 }) {
   const api = useApi();
   const uiKey = useSessionKey(sessionId);
@@ -2645,6 +2659,77 @@ function FilePreview({
     },
   });
   const { revealAt } = nav;
+
+  // ---- A comment on text selected in the file, for the session's Claude ----
+  // Text drawn by this view: not the editor, a diff or an HTML page (a frame, which can't be read).
+  const commentable =
+    !!onToChat && !!file && !editing && view === "preview" && kind === "text" && status === "idle" &&
+    text !== null && !(isHtml && mdView === "rendered");
+  // How Claude finds the file: by its path in the session's folder, in full when it is in another root.
+  const commentFrom = useRef({ path: "", rendered: false });
+  commentFrom.current = {
+    path: file ? (dir ? nativePath(dir, file.path) : file.path) : "",
+    rendered: isMarkdown && mdView === "rendered",
+  };
+  const [picked, setPicked] = useState<{ target: FileCommentTarget; spot: Spot } | null>(null);
+  const [commenting, setCommenting] = useState<{ target: FileCommentTarget; spot: Spot } | null>(null);
+  // A comment is on the file it was started in: another one here, and it goes.
+  useEffect(() => setCommenting(null), [file?.path, dir]);
+  // Watch for a selection in the file, as the pull request's review does: looked at once the button is
+  // let go, so the Comment button doesn't chase the pointer through a drag, and on a touch screen (handles,
+  // not a drag) once it stops changing.
+  useEffect(() => {
+    setPicked(null);
+    const box = contentRef.current;
+    if (!commentable || !box) return;
+    let pressed = false;
+    let timer = 0;
+    let frame = 0;
+    const check = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (pressed) return;
+        const sel = window.getSelection();
+        const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
+        const { path, rendered } = commentFrom.current;
+        const target = range ? pickFileText(range, box, path, rendered) : null;
+        setPicked(target && range ? { target, spot: spotFor(range) } : null);
+      }, 150);
+    };
+    const down = () => {
+      pressed = true;
+    };
+    const up = () => {
+      if (!pressed) return;
+      pressed = false;
+      check();
+    };
+    // The button stays with the selection as the file scrolls under it.
+    const scrolled = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const sel = window.getSelection();
+        if (!sel?.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        setPicked((p) => (p ? { ...p, spot: spotFor(range) } : p));
+      });
+    };
+    box.addEventListener("pointerdown", down);
+    // Captured, so the scroll of the code's own sideways scroller — unwrapped lines — counts too.
+    box.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    document.addEventListener("selectionchange", check);
+    return () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      box.removeEventListener("pointerdown", down);
+      box.removeEventListener("scroll", scrolled, { capture: true });
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      document.removeEventListener("selectionchange", check);
+    };
+  }, [commentable]);
 
   // The line a search result in another file pointed at, once that file is the one here: its text
   // read (this file's, not the last one's — hence loadedFor) and drawn as code rather than rendered.
@@ -2808,9 +2893,9 @@ function FilePreview({
     (contentRef.current ?? rootRef.current)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      // An open "more" menu takes this Escape for itself: closing it is the smaller step, and
-      // stopping the key here would leave the menu hanging over the header full screen left.
-      if (rootRef.current?.querySelector('[role="menu"]')) return;
+      // An open "more" menu, or a comment being written, takes this Escape for itself: closing it is
+      // the smaller step, and stopping the key here would leave it hanging over what full screen left.
+      if (rootRef.current?.querySelector('[role="menu"], [role="dialog"]')) return;
       e.stopPropagation();
       setFullscreen(false);
     };
@@ -3337,7 +3422,7 @@ function FilePreview({
                   style={{ zoom, maxWidth: readingWidth ?? undefined }}
                   className="prose prose-sm mx-auto max-w-none p-4 dark:prose-invert prose-pre:bg-muted prose-pre:text-foreground"
                 >
-                  <Markdown text={text} docPath={absPath} />
+                  <Markdown text={text} docPath={absPath} sourceLines={!!onToChat} />
                 </div>
               ) : isHtml && mdView === "rendered" ? (
                 // Render in a sandboxed iframe WITHOUT allow-same-origin: the document gets an
@@ -3428,6 +3513,32 @@ function FilePreview({
           src={rawUrl()}
           name={file.name}
           onClose={() => setLightbox(false)}
+        />
+      )}
+      {/* Outside the scrolling content, so a press in them is not taken for the start of a selection. */}
+      {commentable && picked && !commenting && (
+        <CommentButton
+          spot={picked.spot}
+          title="Comment on the selected text — send it to the session now, or add it to the chat's message"
+          onClick={() => {
+            setCommenting(picked);
+            setPicked(null);
+          }}
+        />
+      )}
+      {commenting && onToChat && (
+        <CommentCard
+          sessionId={sessionId}
+          heading={fileCommentLabel(commenting.target)}
+          code={commenting.target.text}
+          wrap={commenting.target.rendered}
+          spot={commenting.spot}
+          closed={closed}
+          addTo="message"
+          addTitle="Put it in the chat's message box, to send with whatever else you write there"
+          onSend={(body) => api.sendMessage(sessionId, fileCommentMessage(commenting.target, body))}
+          onAdd={async (body) => onToChat(fileCommentMessage(commenting.target, body))}
+          onClose={() => setCommenting(null)}
         />
       )}
     </div>

@@ -41,14 +41,15 @@ export function reviewFilePath(repo: string | undefined, number: number): string
 }
 
 /** A code fence that the code inside it cannot close: one backtick longer than its longest run. */
-function fence(code: string): string {
+export function fence(code: string): string {
   const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
   return "`".repeat(Math.max(3, longest + 1));
 }
 
 /** The fence's language tag, from the file's extension — a hint for whoever reads the Markdown. */
-function lang(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+export function lang(path: string): string {
+  // Either separator: a file outside the session's folder is named by its full path, a Windows one too.
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }

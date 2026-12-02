@@ -46,6 +46,10 @@ import { isShellLanguage, RunInShellButton } from "./RunInShell";
  *
  * Pass `breaks` to keep each line break in the text as one, rather than joining the lines into a
  * paragraph: for text written to be read as laid out, such as the preview beside a question's options.
+ *
+ * Pass `sourceLines` to mark each element with the lines of the source it was made from
+ * (`data-source-start` / `data-source-end`, counted from 1): what a comment on a selection in the
+ * rendered document says it is about (see lib/fileComment).
  */
 // GitHub's sanitize schema minus the `user-content-` id clamp: documents place explicit
 // `<a id="…"></a>` anchors and link to them as `[§2.4](#s-2-4)`, so ids must survive verbatim
@@ -67,6 +71,7 @@ export function Markdown({
   assetUrl,
   copyCode,
   breaks,
+  sourceLines,
 }: {
   text: string;
   docPath?: string;
@@ -75,6 +80,7 @@ export function Markdown({
   assetUrl?: (path: string) => string;
   copyCode?: boolean;
   breaks?: boolean;
+  sourceLines?: boolean;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const api = useApi();
@@ -155,8 +161,10 @@ export function Markdown({
         [rehypeAssetUrls, { dir: docPath ? dirOf(docPath) : dir, assetUrl: toUrl }],
         [rehypeSanitize, sanitizeSchema],
         rehypeHeadingIds,
+        // Last: the sanitizer keeps a node's position, but not attributes it has not been told of.
+        ...(sourceLines ? [rehypeSourceLines] : []),
       ] as PluggableList,
-    [docPath, dir, toUrl]
+    [docPath, dir, toUrl, sourceLines]
   );
 
   return (
@@ -318,6 +326,23 @@ function rehypeHeadingIds() {
         used.set(base, n + 1);
         node.properties = { ...node.properties, id: n === 0 ? base : `${base}-${n}` };
       }
+      node.children.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+
+// rehype plugin: each element made from the source says which of its lines it was made from.
+function rehypeSourceLines() {
+  return (tree: Root) => {
+    const visit = (node: Root | RootContent) => {
+      if (node.type !== "root" && node.type !== "element") return;
+      if (node.type === "element" && node.position)
+        node.properties = {
+          ...node.properties,
+          dataSourceStart: node.position.start.line,
+          dataSourceEnd: node.position.end.line,
+        };
       node.children.forEach(visit);
     };
     visit(tree);

@@ -242,6 +242,16 @@ screenshot is this session as a chat):
     anything else is downloadable. **F** opens the file **full page** and brings it back (an image
     opens full size), here and in a file opened from the files sidebar, from anywhere but a text box
     or the terminal; it goes to the file the focus is on or beside, or the only one showing.
+  - **Comment on a file's text**: select some of a text file, Markdown rendered or as code, and a
+    **Comment** button appears under it, as in a pull request's diff. Its card says what should
+    change. **Send now** (Ctrl+Enter) sends it to the session's Claude as a message of its own, with
+    the file's path, the line numbers and the selected text (a rendered document's words quoted, code
+    fenced in its language). **Add to message** (Ctrl+Shift+Enter) puts the same comment into the
+    chat's message box and brings the chat up, to gather several comments into one message or add more
+    to it before sending. The comment box takes the chat's `/` commands, `@` files and `#` sessions,
+    as a pull request's comment card now does too. In a rendered document the lines are those of the
+    blocks the selection spans.
+    A closed session can only add to the message, which waits in the box until it is reopened.
   - **Git**: if the folder is a repo, the current **branch** is shown, changed files are
     **marked** (M/A/U/D) in the tree, and each changed file has a **Diff** view.
   - **Search** the whole tree, **download** any file, and the tree **auto-refreshes** as files

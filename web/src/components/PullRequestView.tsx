@@ -41,7 +41,7 @@ import {
 } from "@/lib/prReview";
 import { CopyPathButton } from "./CopyPathButton";
 import { Markdown } from "./Markdown";
-import { CommentButton, CommentCard, pickLines, ReviewButton, ReviewDialog, spotFor, type Spot } from "./PullReview";
+import { CommentButton, CommentCard, pickLines, ReviewButton, ReviewDialog, reviewLabel, spotFor, type Spot } from "./PullReview";
 import { usePersistentZoom, ZOOM_LEVELS } from "./ZoomControls";
 import {
   AlertTriangle,
@@ -1342,7 +1342,9 @@ export function PullRequestView({
       )}
       {commenting && (
         <CommentCard
-          target={commenting.target}
+          sessionId={sessionId}
+          heading={reviewLabel(commenting.target)}
+          code={commenting.target.code}
           spot={commenting.spot}
           closed={closed}
           onSend={(body) => sendComment(commenting.target, body, commenting.ctx)}

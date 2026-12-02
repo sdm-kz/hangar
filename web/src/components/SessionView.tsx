@@ -659,8 +659,9 @@ export function SessionView({
   const widgetFeeds = useWidgetFeeds(api, session.id, widgets.instances, widgetTypes.byName, (w) =>
     w.placement === "tab" ? visible.has(widgetRef(w.id)) : true
   );
-  // A widget's text for the message box: added to what is there, and the chat brought up to show it.
-  const widgetToChat = useCallback(
+  // Text for the message box — a widget's, or a comment on a file's text: added to what is there, and the
+  // chat brought up to show it.
+  const textToChat = useCallback(
     (text: string) => {
       const draft = loadChatDraft(uiKey);
       saveChatDraft(uiKey, { ...draft, text: draft.text.trim() ? `${draft.text.trimEnd()}
@@ -697,7 +698,7 @@ ${text}` : text });
       feed: widgetFeeds.state(w.id),
       inProject: !!project,
       onRefresh: () => widgetFeeds.refresh(w.id),
-      onToChat: widgetToChat,
+      onToChat: textToChat,
       onSecretsSaved: () => {
         widgetTypes.reload();
         void widgetFeeds.refresh(w.id);
@@ -1446,6 +1447,8 @@ ${text}` : text });
               treeOnly={explorerTreeOnly}
               onRefresh={onRefresh}
               refreshToken={refreshToken}
+              onToChat={textToChat}
+              closed={closed}
             />
           </div>
         );
@@ -1463,6 +1466,8 @@ ${text}` : text });
               previewPath={arg}
               onRefresh={onRefresh}
               refreshToken={refreshToken}
+              onToChat={textToChat}
+              closed={closed}
             />
           </div>
         );

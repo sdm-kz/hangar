@@ -3,6 +3,7 @@ import { FileText, Inbox, Loader2, MessageSquarePlus, Send, Trash2 } from "lucid
 import { commentCount, countComments, type ReviewTarget } from "@/lib/prReview";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
 import { useConfirm } from "@/components/ui/confirm";
 import {
   Dialog,
@@ -22,6 +23,8 @@ export interface Spot {
 }
 
 const GAP = 6; // between the selection and what floats under it
+// What the "/", "@" and "#" suggestions want above the comment box (their list's max-h-72, and a little).
+const SUGGESTIONS_ROOM = 320;
 const EDGE = 8; // kept clear of the window's edges
 
 /** The element a selection endpoint is in — a text node's parent, or the node itself. */
@@ -100,14 +103,22 @@ export function spotFor(range: Range): Spot {
 }
 
 /** The button that turns a selection into a comment. It floats where the selection ends. */
-export function CommentButton({ spot, onClick }: { spot: Spot; onClick: () => void }) {
+export function CommentButton({
+  spot,
+  onClick,
+  title = "Comment on the selected lines — send it to the session now, or add it to the review",
+}: {
+  spot: Spot;
+  onClick: () => void;
+  title?: string;
+}) {
   return (
     <button
       type="button"
       // Pressing it must not clear the selection it is about before the click lands.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      title="Comment on the selected lines — send it to the session now, or add it to the review"
+      title={title}
       style={{
         top: Math.min(spot.top, window.innerHeight - 40),
         left: Math.max(EDGE, Math.min(spot.left, window.innerWidth - 120)),
@@ -121,7 +132,7 @@ export function CommentButton({ spot, onClick }: { spot: Spot; onClick: () => vo
 }
 
 /** "src/a.ts:10–14", for the card's header. */
-function label(t: ReviewTarget): string {
+export function reviewLabel(t: ReviewTarget): string {
   const lines = t.start === t.end ? `${t.start}` : `${t.start}–${t.end}`;
   return `${t.path}:${lines}${t.side === "old" ? " (old)" : ""}`;
 }
@@ -130,19 +141,36 @@ function label(t: ReviewTarget): string {
  * Writing a comment on the lines picked out. A card rather than a dialog: the code it is about stays
  * in view beside it, and nothing else on the page is put out of reach while it is open. It closes
  * only when told to — a stray click elsewhere is not a reason to throw away what was written.
+ *
+ * Besides sending it now, the comment can be kept to go with more: in a pull request's review file,
+ * or (a file's preview) in the chat's message box — `addTo` names which.
  */
 export function CommentCard({
-  target,
+  sessionId,
+  heading,
+  code,
+  wrap,
   spot,
   closed,
+  addTo = "review",
+  addTitle = "Keep it in this pull request's review file, to send with the rest",
   onSend,
   onAdd,
   onClose,
 }: {
-  target: ReviewTarget;
+  /** The session it goes to: what its "/" commands, "@" files and "#" sessions are suggested from. */
+  sessionId: string;
+  /** Where the comment is: "src/a.ts:10–14". */
+  heading: string;
+  /** What it is about, shown under the heading. */
+  code: string;
+  /** Wrap its long lines: a document's paragraphs, rather than code. */
+  wrap?: boolean;
   spot: Spot;
   /** The session is not running, so there is nothing to send into — the review still takes it. */
   closed: boolean;
+  addTo?: string;
+  addTitle?: string;
   onSend: (body: string) => Promise<void>;
   onAdd: (body: string) => Promise<void>;
   onClose: () => void;
@@ -152,6 +180,9 @@ export function CommentCard({
   const [error, setError] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(spot);
+  // The message box's "/", "@" and "#": the comment is a message to the session like any other.
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const slash = useSlashInput(sessionId, body, setBody, areaRef);
 
   // Under the selection when there is room for the card there, above the bottom of the window when
   // there is not. Measured once drawn, since how tall the card is depends on the code it shows.
@@ -182,7 +213,9 @@ export function CommentCard({
   );
 
   // The same chords the composer uses: Ctrl+Enter sends, Ctrl+Shift+Enter keeps it for later.
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // The suggestions' own keys first: an Esc with them up closes them, not the card.
+    if (slash.onKeyDown(e)) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -201,24 +234,36 @@ export function CommentCard({
       style={{ top: pos.top, left: pos.left }}
       className="fixed z-40 flex w-[28rem] max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-md border bg-popover p-2 text-sm shadow-lg"
     >
-      <div className="truncate font-mono text-xs text-muted-foreground" title={label(target)}>
-        {label(target)}
+      <div className="truncate font-mono text-xs text-muted-foreground" title={heading}>
+        {heading}
       </div>
-      <pre className="max-h-32 overflow-auto rounded bg-muted/60 px-2 py-1 font-mono text-[11px] leading-snug">
-        {target.code}
+      <pre
+        className={`max-h-32 overflow-auto rounded bg-muted/60 px-2 py-1 font-mono text-[11px] leading-snug ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : ""}`}
+      >
+        {code}
       </pre>
-      <Textarea
-        autoFocus
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder={
-          closed
-            ? `What should change here? ${chord("mod", "shift", "Enter")} adds it to the review`
-            : `What should change here? ${chord("mod", "Enter")} sends it now, ${chord("mod", "shift", "Enter")} adds it to the review`
-        }
-        className="min-h-24 resize-y text-sm"
-      />
+      {/* relative: the suggestions open over the box, or under it when the card is too near the top. */}
+      <div className="relative">
+        <SlashSuggestions slash={slash} className={pos.top < SUGGESTIONS_ROOM ? "bottom-auto top-full mb-0 mt-2" : undefined} />
+        <SlashTextarea
+          slash={slash}
+          ref={areaRef}
+          autoFocus
+          value={body}
+          {...slash.inputProps}
+          onChange={(e) => {
+            setBody(e.target.value);
+            slash.track(e.target);
+          }}
+          onKeyDown={onKeyDown}
+          placeholder={
+            closed
+              ? `What should change here? ${chord("mod", "shift", "Enter")} adds it to the ${addTo}`
+              : `What should change here? ${chord("mod", "Enter")} sends it now, ${chord("mod", "shift", "Enter")} adds it to the ${addTo}`
+          }
+          className="min-h-24 resize-y text-sm"
+        />
+      </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onClose} disabled={busy !== null}>
@@ -229,10 +274,10 @@ export function CommentCard({
           size="sm"
           onClick={() => void run("add")}
           disabled={!body.trim() || busy !== null}
-          title={`Keep it in this pull request's review file, to send with the rest (${chord("mod", "shift", "Enter")})`}
+          title={`${addTitle} (${chord("mod", "shift", "Enter")})`}
         >
           {busy === "add" ? <Loader2 className="size-3.5 animate-spin" /> : <Inbox className="size-3.5" />}
-          Add to review
+          Add to {addTo}
         </Button>
         <Button
           size="sm"
