@@ -164,7 +164,10 @@ export function NewSessionDialog({
   // Tied to the folder: point the form somewhere else and the id no longer applies, so we fall back to
   // plain --continue (the folder's most recent conversation).
   // ...and only on the machine it was opened from: that conversation is in that machine's transcripts.
-  const presetId = node === origin ? (stored?.claudeSessionId ?? preset?.claudeSessionId ?? null) : null;
+  // The id the preset came with comes first: a conversation picked from search names exactly the one to
+  // resume, and a saved preset with the same folder and name may well have been stamped with another.
+  // The stored copy fills in an id the preset didn't have yet.
+  const presetId = node === origin ? (preset?.claudeSessionId ?? stored?.claudeSessionId ?? null) : null;
   const resumeId = presetId && preset?.workingDirectory === dir.trim() ? presetId : null;
 
   const allProjects = projects ?? (project ? [project] : []);

@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Project, SessionInfo } from "@/types";
+import type { ClaudeConversation, Project, SessionInfo } from "@/types";
 import { recentLabel, recentWhen, type RecentSession } from "@/lib/recentSessions";
 import { sessionColor } from "@/lib/sessionColors";
-import { apiForKey, splitSessionKey } from "@/lib/node";
+import { apiForKey, splitSessionKey, useApi } from "@/lib/node";
 import { projectForDir } from "@/lib/projects";
 import {
   Dialog,
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { cn } from "@/lib/utils";
-import { Radio, Search, Terminal } from "lucide-react";
+import { GitBranch, History, Radio, Search, Terminal } from "lucide-react";
 
 /** Split a query into lowercase terms; every term must match somewhere for a row to be a hit. */
 function tokenize(query: string): string[] {
@@ -40,17 +40,39 @@ function matches(tokens: string[], hay: string): boolean {
  */
 const PAGE = 50;
 
-/** A search hit: either a live session or a recent launch preset. */
+/** A search hit: a live session, a recent launch preset, or a Claude Code conversation no session holds. */
 type Hit =
   | { kind: "session"; session: SessionInfo }
-  | { kind: "recent"; recent: RecentSession };
+  | { kind: "recent"; recent: RecentSession }
+  | { kind: "conversation"; conversation: ClaudeConversation };
 
 /**
- * What the highlight follows: a session by its id, a recent by its place among the recents. Not an index
- * into the rows, which shift under it whenever another page of sessions is rendered above the recents.
+ * What the highlight follows: a session by its id, a recent by its place among the recents, a
+ * conversation by Claude's id. Not an index into the rows, which shift under it whenever another page of
+ * sessions is rendered above the recents.
  */
 const sessionHitKey = (s: SessionInfo) => `s:${s.id}`;
 const recentHitKey = (i: number) => `r:${i}`;
+const conversationHitKey = (c: ClaudeConversation) => `c:${c.id}`;
+
+/** What a conversation's row is called: its name, else how it opened, else its id. */
+const conversationLabel = (c: ClaudeConversation) => c.title ?? c.firstPrompt ?? c.id;
+
+/**
+ * A launch preset that resumes this exact conversation in its own folder, for the New Session dialog —
+ * the same path a recent preset takes, so the model and permissions can still be chosen first.
+ */
+function presetFromConversation(c: ClaudeConversation): RecentSession {
+  return {
+    workingDirectory: c.workingDirectory,
+    name: c.title ?? "",
+    command: "",
+    model: "",
+    remoteControl: true,
+    permissionMode: "auto",
+    claudeSessionId: c.id,
+  };
+}
 
 /** The most of a field a row renders: each is one truncated line, so the rest would never show. */
 const SHOWN_CHARS = 200;
@@ -356,7 +378,106 @@ const RecentRow = memo(function RecentRow({
 });
 
 /**
- * Search popup over the sidebar's two lists: live sessions and recent launch presets. Matching is a
+ * One Claude Code conversation that no session here holds; memoized for the same reason as SessionRow.
+ * Activating it opens the New Session dialog set to resume it.
+ */
+const ConversationRow = memo(function ConversationRow({
+  conversation: c,
+  hitKey,
+  tokens,
+  active,
+  project,
+  onHover,
+  onActivate,
+}: {
+  conversation: ClaudeConversation;
+  hitKey: string;
+  tokens: string[];
+  active: boolean;
+  /** The project its folder belongs to; null for none. */
+  project: Project | null;
+  onHover: (hitKey: string) => void;
+  onActivate: (h: Hit) => void;
+}) {
+  // The opening prompt is shown under the name only when the name isn't already it.
+  const opening = c.title ? c.firstPrompt : null;
+  const latest = c.lastPrompt && c.lastPrompt !== c.firstPrompt ? c.lastPrompt : null;
+  return (
+    <div
+      data-hit={hitKey}
+      role="button"
+      tabIndex={-1}
+      onMouseEnter={() => onHover(hitKey)}
+      onClick={() => onActivate({ kind: "conversation", conversation: c })}
+      className={rowClass(active)}
+      title={`Resume this Claude Code conversation in a new session (claude --resume ${c.id})`}
+    >
+      <div className="flex items-center gap-1.5">
+        <History className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="truncate font-medium">
+          <Highlight text={conversationLabel(c)} tokens={tokens} />
+        </span>
+        {project && <ProjectLabel project={project} tokens={tokens} />}
+        {c.gitBranch && c.gitBranch !== "HEAD" && (
+          <span className="flex min-w-0 shrink items-center gap-0.5 text-[10px] text-muted-foreground">
+            <GitBranch className="size-2.5 shrink-0" aria-hidden />
+            <span className="truncate">
+              <Highlight text={c.gitBranch} tokens={tokens} />
+            </span>
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-0.5 pl-4.5">
+        {opening && (
+          <span className="truncate text-[11px] text-muted-foreground">
+            <Highlight text={opening} tokens={tokens} />
+          </span>
+        )}
+        {latest && (
+          <span className="truncate text-[11px] text-muted-foreground" title="The latest prompt">
+            {"… "}
+            <Highlight text={latest} tokens={tokens} />
+          </span>
+        )}
+        <span className="truncate font-mono text-[10px] text-muted-foreground">
+          <Highlight text={c.workingDirectory} tokens={tokens} />
+        </span>
+        <Times used={c.updatedAt} created={c.startedAt ?? undefined} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * Claude Code's conversations on this machine that no session of this machine's holds, fetched once per
+ * opening of the dialog. Null while the answer is out; empty when it failed (an older server).
+ */
+function useConversations(sessions: SessionInfo[]): ClaudeConversation[] | null {
+  // The node the dialog is shown for, which is the one a picked conversation is resumed on too.
+  const api = useApi();
+  const [all, setAll] = useState<ClaudeConversation[] | null>(null);
+  useEffect(() => {
+    let gone = false;
+    api
+      .getClaudeConversations()
+      .then((list) => !gone && setAll(list))
+      .catch(() => !gone && setAll([]));
+    return () => {
+      gone = true;
+    };
+  }, [api]);
+  return useMemo(() => {
+    if (!all) return null;
+    // A conversation a session already holds is found as that session; listing it again would offer a
+    // second session on the same conversation.
+    const held = new Set(sessions.filter((s) => !s.nodeId && s.claudeSessionId).map((s) => s.claudeSessionId));
+    return all.filter((c) => !held.has(c.id));
+  }, [all, sessions]);
+}
+
+/**
+ * Search popup over the sidebar's two lists, live sessions and recent launch presets, plus every Claude
+ * Code conversation on this machine that neither holds. Matching is a
  * plain all-terms substring search over exactly the fields each row shows, so every hit is visibly
  * explained by the highlighting. Activating a hit opens the session — a closed one included, on its
  * files, with the button that reopens it where the terminal would be — or, for a recent preset,
@@ -420,6 +541,23 @@ export function SessionSearchDialog({
     [recents, projects]
   );
   const recentProject = useMemo(() => new Map(recentIndex.map((x) => [x.r, x.project])), [recentIndex]);
+  const conversations = useConversations(sessions);
+  const conversationIndex = useMemo(
+    () =>
+      (conversations ?? []).map((c) => {
+        const project = projectForDir(c.workingDirectory, projects ?? []);
+        return {
+          c,
+          project,
+          hay: haystack([c.title, c.firstPrompt, c.lastPrompt, c.workingDirectory, c.gitBranch, c.id, project?.name]),
+        };
+      }),
+    [conversations, projects]
+  );
+  const conversationProject = useMemo(
+    () => new Map(conversationIndex.map((x) => [x.c.id, x.project])),
+    [conversationIndex]
+  );
 
   const tokens = useMemo(() => tokenize(query), [query]);
   const sessionHits = useMemo(
@@ -430,22 +568,35 @@ export function SessionSearchDialog({
     () => recentIndex.filter((x) => matches(tokens, x.hay)).map((x) => x.r),
     [recentIndex, tokens]
   );
-  // Only the first `limit` hits — sessions, then recents — are rendered (and reachable by the arrows);
-  // the rest come in as the list is scrolled to its end.
+  const conversationHits = useMemo(
+    () => conversationIndex.filter((x) => matches(tokens, x.hay)).map((x) => x.c),
+    [conversationIndex, tokens]
+  );
+  // Only the first `limit` hits — sessions, then recents, then conversations — are rendered (and
+  // reachable by the arrows); the rest come in as the list is scrolled to its end.
   const shownSessions = useMemo(() => sessionHits.slice(0, limit), [sessionHits, limit]);
   const shownRecents = useMemo(
     () => recentHits.slice(0, Math.max(0, limit - sessionHits.length)),
     [recentHits, limit, sessionHits.length]
   );
+  const shownConversations = useMemo(
+    () => conversationHits.slice(0, Math.max(0, limit - sessionHits.length - recentHits.length)),
+    [conversationHits, limit, sessionHits.length, recentHits.length]
+  );
   const lastUsed = useLastUsed(shownSessions);
-  const total = sessionHits.length + recentHits.length;
-  const hidden = total - shownSessions.length - shownRecents.length;
+  const total = sessionHits.length + recentHits.length + conversationHits.length;
+  const hidden = total - shownSessions.length - shownRecents.length - shownConversations.length;
   const hits: (Hit & { key: string })[] = useMemo(
     () => [
       ...shownSessions.map((session) => ({ kind: "session" as const, session, key: sessionHitKey(session) })),
       ...shownRecents.map((recent, i) => ({ kind: "recent" as const, recent, key: recentHitKey(i) })),
+      ...shownConversations.map((conversation) => ({
+        kind: "conversation" as const,
+        conversation,
+        key: conversationHitKey(conversation),
+      })),
     ],
-    [shownSessions, shownRecents]
+    [shownSessions, shownRecents, shownConversations]
   );
 
   // The highlighted row: the first when nothing is, or when the one that was has left the list.
@@ -478,6 +629,7 @@ export function SessionSearchDialog({
     const { onClose, onSelect, onReuse } = propsRef.current;
     onClose();
     if (h.kind === "recent") onReuse(h.recent);
+    else if (h.kind === "conversation") onReuse(presetFromConversation(h.conversation));
     else onSelect(h.session.id);
   }, []);
 
@@ -500,7 +652,9 @@ export function SessionSearchDialog({
         setActiveKey(
           next < sessionHits.length
             ? sessionHitKey(sessionHits[next])
-            : recentHitKey(next - sessionHits.length)
+            : next < sessionHits.length + recentHits.length
+              ? recentHitKey(next - sessionHits.length)
+              : conversationHitKey(conversationHits[next - sessionHits.length - recentHits.length])
         );
       } else if (hits.length) setActiveKey(hits[(cursor + 1) % hits.length].key);
     } else if (e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)) {
@@ -520,7 +674,8 @@ export function SessionSearchDialog({
       >
         <DialogTitle className="sr-only">Search sessions</DialogTitle>
         <DialogDescription className="sr-only">
-          Search live sessions and recent session presets by name, project, folder or prompt.
+          Search live sessions, recent session presets and Claude Code conversations by name, project,
+          folder or prompt.
         </DialogDescription>
 
         <div className="relative border-b p-2 pr-10">
@@ -529,18 +684,18 @@ export function SessionSearchDialog({
             autoFocus
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Search sessions and recents…"
+            placeholder="Search sessions, recents and Claude Code conversations…"
             className="border-0 pl-8 shadow-none focus-visible:ring-0"
             spellCheck={false}
           />
         </div>
 
         <div ref={listRef} className="max-h-[55vh] overflow-auto px-1 pb-2">
-          {total === 0 && (
+          {total === 0 && conversations !== null && (
             <p className="px-2 py-8 text-center text-xs text-muted-foreground">
-              {sessions.length === 0 && recents.length === 0
+              {sessions.length === 0 && recents.length === 0 && conversations.length === 0
                 ? "Nothing to search yet"
-                : `No sessions or recents match “${query.trim()}”`}
+                : `Nothing matches “${query.trim()}”`}
             </p>
           )}
 
@@ -583,6 +738,30 @@ export function SessionSearchDialog({
                 );
               })}
             </>
+          )}
+
+          {shownConversations.length > 0 && (
+            <>
+              <SectionLabel count={conversationHits.length}>Claude Code</SectionLabel>
+              {shownConversations.map((c, i) => (
+                <ConversationRow
+                  key={c.id}
+                  conversation={c}
+                  hitKey={conversationHitKey(c)}
+                  tokens={tokens}
+                  active={shownSessions.length + shownRecents.length + i === cursor}
+                  project={conversationProject.get(c.id) ?? null}
+                  onHover={setActiveKey}
+                  onActivate={activate}
+                />
+              ))}
+            </>
+          )}
+
+          {conversations === null && hidden === 0 && (
+            <p className="px-3 py-2 text-center text-[10px] text-muted-foreground">
+              Reading Claude Code conversations…
+            </p>
           )}
 
           {hidden > 0 && (

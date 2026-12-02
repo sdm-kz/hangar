@@ -3079,8 +3079,8 @@ export function SessionSidebar({
   if (allCount > 0 || recents.length > 0)
     tools.push({
       id: "search",
-      label: "Search sessions and recents",
-      title: `Search sessions and recents (${chord("mod", "shift", "F")})`,
+      label: "Search sessions, recents and Claude Code conversations",
+      title: `Search sessions, recents and Claude Code conversations (${chord("mod", "shift", "F")})`,
       icon: <Search className="size-3.5" />,
       onClick: onSearch,
     });

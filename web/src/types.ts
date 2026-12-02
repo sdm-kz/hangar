@@ -70,6 +70,25 @@ export interface LastSaid {
   time: string | null;
 }
 
+/**
+ * One of Claude Code's own conversations on a machine (`~/.claude/projects`), whether or not a Hangar
+ * session holds it — what search offers to bring back with `--resume`.
+ */
+export interface ClaudeConversation {
+  /** Claude's session id. */
+  id: string;
+  workingDirectory: string;
+  /** Its name (`--name`, `/rename`) or Claude's summary; null for neither. */
+  title: string | null;
+  firstPrompt: string | null;
+  lastPrompt: string | null;
+  gitBranch: string | null;
+  startedAt: string | null;
+  /** When the transcript was last written. */
+  updatedAt: string;
+  size: number;
+}
+
 /** A read of the transcript from an offset on; `reset` drops what the reader had before. */
 export interface ChatChunk {
   conversation: string | null;

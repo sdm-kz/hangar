@@ -1386,6 +1386,13 @@ internal static class Program
         app.MapPost("/api/recents/folders", (FolderRequest body, RecentsStore store) => Results.Ok(store.AddFolder(body.Path)));
         app.MapPost("/api/recents/folders/remove", (FolderRequest body, RecentsStore store) => Results.Ok(store.RemoveFolder(body.Path)));
 
+        // ---- Claude Code's own conversations on this machine (~/.claude/projects) ------------------
+        // Every one of them, Hangar's or not, so search can bring back a conversation whose session
+        // Hangar no longer has. The first call reads a slice of each transcript; later ones only the
+        // transcripts that changed.
+        app.MapGet("/api/claude-conversations", async () =>
+            Results.Ok(await Task.Run(ClaudeConversationIndex.List)));
+
         // ---- Projects (named groupings of folders, shared across devices) --------------------------
         // Every mutation answers with the whole list so a client can replace its state from the
         // response — linking a folder can also unlink it from another project, so a patch would need

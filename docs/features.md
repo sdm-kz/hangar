@@ -550,6 +550,15 @@ screenshot is this session as a chat):
   just stays a manual **Reopen** entry. Turn it off with `Sessions:ResumeOnStart=false`, or per
   launch with `--no-resume-sessions`. Pair it with starting at sign-in and a reboot restores your
   working set by itself.
+- **Any Claude Code conversation can be brought back.** The session search (Ctrl+Shift+F) also lists
+  every conversation in `~/.claude/projects` that no session holds: ones run from a plain terminal,
+  and ones whose session Hangar no longer has. It finds them by name, folder, branch, first or latest
+  prompt, or id. Picking one opens the New Session dialog set to resume exactly that conversation in
+  its folder.
+- **A power cut can't wipe the session list.** State files are written to a temporary file that is
+  flushed to disk before it is swapped in, so a cut leaves either the old contents or the new ones.
+  `sessions.json` is also copied to `sessions.json.bak` at every start that reads it cleanly, and a
+  start that can't read it sets it aside (`.unreadable`) and falls back to that copy.
 - **Shells survive an app restart too**, for the same reason sessions do — each shell tab is its own
   pty host — so a build or a `tail -f` left running in one is still going, and still streaming, after
   an update. They are namespaced separately (`<instance>-sh`), which is what keeps a shell from

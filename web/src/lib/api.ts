@@ -1,5 +1,6 @@
 import type {
   ChatChunk,
+  ClaudeConversation,
   LastSaid,
   SlashCommand,
   AllowedNode,
@@ -802,6 +803,10 @@ function createApi(base: string) {
       const q = new URLSearchParams({ offset: String(offset) });
       if (conversation) q.set("conversation", conversation);
       return request(`/api/sessions/${id}/chat?${q}`);
+    },
+    /** Every Claude Code conversation on this machine, Hangar's or not, the most recently written first. */
+    getClaudeConversations(): Promise<ClaudeConversation[]> {
+      return request("/api/claude-conversations");
     },
     /** The latest message of each of these sessions, for the switcher; only the ones with something said. */
     getLastSaid(ids: string[]): Promise<Record<string, LastSaid>> {
