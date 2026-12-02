@@ -2169,9 +2169,15 @@ public sealed class SessionManager : IDisposable
         try
         {
             if (!File.Exists(BackupFile)) return;
-            if (!ReadPersisted(File.ReadAllText(BackupFile))) return;
+            var text = File.ReadAllText(BackupFile);
+            if (!ReadPersisted(text)) return;
             _log.LogWarning("Loaded {Count} restorable session(s) from the backup {File} instead; changes " +
                 "since it was taken are lost", _restorable.Count, BackupFile);
+            // Put the sessions file back at once rather than at the first save: the bad one has been set
+            // aside, and a run that changes nothing and then dies would leave no file at all. The next
+            // start would read that as "nothing was ever saved" and come up empty.
+            try { StateFile.Write(_stateFile, text); }
+            catch (Exception ex) { _log.LogWarning(ex, "Could not restore {File} from its backup", _stateFile); }
         }
         catch (Exception ex)
         {
