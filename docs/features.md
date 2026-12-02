@@ -252,6 +252,16 @@ screenshot is this session as a chat):
     as a pull request's comment card now does too. In a rendered document the lines are those of the
     blocks the selection spans.
     A closed session can only add to the message, which waits in the box until it is reopened.
+  - **Comment on a part of a picture or a PDF**: in an image's tab, the speech-bubble button in the
+    zoom box turns on marking: a drag then draws a box over the picture instead of panning it (the
+    wheel still zooms; Esc or the button turns it off). A PDF has a **Comment on a part** button over
+    it, which draws the PDF with pdf.js (loaded only then) page under page, to drag a box over a page
+    (on a touch screen a swipe scrolls the pages, and a finger held still for a moment draws);
+    **Done** or Esc goes back to the browser's own viewer. Letting go of the box opens the same comment
+    card, showing the part. Sent or added to the message, the part is cropped and saved beside the
+    chat's pasted images (`.hangar/uploads`), and Claude is given the file, the page, the box (in the
+    picture's pixels or the page's points, from the top left) and the crop's path to look at. A PDF's
+    part is drawn afresh at three times its size for the crop, so its small print still reads.
   - **Git**: if the folder is a repo, the current **branch** is shown, changed files are
     **marked** (M/A/U/D) in the tree, and each changed file has a **Diff** view.
   - **Search** the whole tree, **download** any file, and the tree **auto-refreshes** as files

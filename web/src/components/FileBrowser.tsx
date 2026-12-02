@@ -98,6 +98,8 @@ import { nativePath } from "@/lib/paths";
 import { CopyPathButton } from "./CopyPathButton";
 import { CommentButton, CommentCard, spotFor, type Spot } from "./PullReview";
 import { fileCommentLabel, fileCommentMessage, pickFileText, type FileCommentTarget } from "@/lib/fileComment";
+import { cropOf, regionLabel, regionMessage, uploadCrop, type RegionTarget } from "@/lib/regionComment";
+import { RegionPreview } from "./RegionMark";
 import { OverflowToolbar, type OverflowItem } from "./OverflowToolbar";
 import {
   ScrollJumpButtons,
@@ -2666,15 +2668,18 @@ function FilePreview({
     !!onToChat && !!file && !editing && view === "preview" && kind === "text" && status === "idle" &&
     text !== null && !(isHtml && mdView === "rendered");
   // How Claude finds the file: by its path in the session's folder, in full when it is in another root.
+  const claudePath = file ? (dir ? nativePath(dir, file.path) : file.path) : "";
   const commentFrom = useRef({ path: "", rendered: false });
-  commentFrom.current = {
-    path: file ? (dir ? nativePath(dir, file.path) : file.path) : "",
-    rendered: isMarkdown && mdView === "rendered",
-  };
+  commentFrom.current = { path: claudePath, rendered: isMarkdown && mdView === "rendered" };
   const [picked, setPicked] = useState<{ target: FileCommentTarget; spot: Spot } | null>(null);
   const [commenting, setCommenting] = useState<{ target: FileCommentTarget; spot: Spot } | null>(null);
+  // A comment on a part of a picture or a PDF's page (see lib/regionComment): the box drawn over it.
+  const [regioning, setRegioning] = useState<{ target: RegionTarget; spot: Spot } | null>(null);
   // A comment is on the file it was started in: another one here, and it goes.
-  useEffect(() => setCommenting(null), [file?.path, dir]);
+  useEffect(() => {
+    setCommenting(null);
+    setRegioning(null);
+  }, [file?.path, dir]);
   // Watch for a selection in the file, as the pull request's review does: looked at once the button is
   // let go, so the Comment button doesn't chase the pointer through a drag, and on a touch screen (handles,
   // not a drag) once it stops changing.
@@ -3393,6 +3398,22 @@ function FilePreview({
                 src={rawUrl()}
                 alt={file.name}
                 className="bg-[repeating-conic-gradient(theme(colors.muted)_0%_25%,transparent_0%_50%)] bg-[length:20px_20px]"
+                onRegion={
+                  onToChat
+                    ? (box, spot, img) =>
+                        setRegioning({
+                          target: {
+                            path: claudePath,
+                            box,
+                            size: { w: img.naturalWidth, h: img.naturalHeight },
+                            unit: "px",
+                            crop: cropOf(img, img.naturalWidth, img.naturalHeight, box),
+                          },
+                          spot,
+                        })
+                    : undefined
+                }
+                marked={regioning?.target.box}
               />
             )}
 
@@ -3478,6 +3499,13 @@ function FilePreview({
                 url={rawUrl()}
                 downloadUrl={rawUrl(true)}
                 name={file.name}
+                onRegion={
+                  onToChat
+                    ? (r, spot) =>
+                        setRegioning({ target: { path: claudePath, ...r, unit: "pt" }, spot })
+                    : undefined
+                }
+                marked={regioning?.target.page ? { page: regioning.target.page, box: regioning.target.box } : null}
               />
             )}
 
@@ -3539,6 +3567,28 @@ function FilePreview({
           onSend={(body) => api.sendMessage(sessionId, fileCommentMessage(commenting.target, body))}
           onAdd={async (body) => onToChat(fileCommentMessage(commenting.target, body))}
           onClose={() => setCommenting(null)}
+        />
+      )}
+      {regioning && onToChat && (
+        <CommentCard
+          // Another box is another comment: its card starts afresh, where the box is.
+          key={`${regioning.target.page ?? 0}:${regioning.target.box.x}:${regioning.target.box.y}`}
+          sessionId={sessionId}
+          heading={regionLabel(regioning.target)}
+          preview={<RegionPreview crop={regioning.target.crop} label={regionLabel(regioning.target)} />}
+          spot={regioning.spot}
+          closed={closed}
+          addTo="message"
+          addTitle="Put it in the chat's message box, to send with whatever else you write there"
+          onSend={async (body) => {
+            const crop = await uploadCrop(api, sessionId, regioning.target.crop);
+            await api.sendMessage(sessionId, regionMessage(regioning.target, body, crop));
+          }}
+          onAdd={async (body) => {
+            const crop = await uploadCrop(api, sessionId, regioning.target.crop);
+            onToChat(regionMessage(regioning.target, body, crop));
+          }}
+          onClose={() => setRegioning(null)}
         />
       )}
     </div>

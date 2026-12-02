@@ -1,7 +1,12 @@
-import { useEffect, useState } from "react";
-import { Download, ExternalLink, Loader2 } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Download, ExternalLink, Loader2, MessageSquarePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/lib/node";
+import type { RegionBox } from "@/lib/regionComment";
+import type { PdfRegion } from "./PdfPages";
+
+// pdf.js is a megabyte: fetched only once a PDF is opened to comment on a part of it.
+const PdfPages = lazy(() => import("./PdfPages"));
 
 /**
  * Read-only inline viewer for PDFs. The server already serves them as `application/pdf`, so the
@@ -15,18 +20,27 @@ import { useApi } from "@/lib/node";
  * A peer's PDF comes through this node's proxy in a sandbox (server NodeProxy.Confine), where the
  * browser won't show a PDF at all — and its URL carries this node's token, which the page it opens
  * must not have. So it is fetched and shown from a blob: same bytes, no token, no sandbox.
+ *
+ * With `onRegion`, a button over it turns to commenting on a part of a page: the PDF is drawn by pdf.js
+ * instead (see PdfPages), which a box can be dragged over, until Done (or Esc) brings the browser's
+ * viewer back. `marked` is the box a comment is being written on.
  */
 export function PdfViewer({
   url,
   downloadUrl,
   name,
+  onRegion,
+  marked,
 }: {
   url: string;
   /** URL that forces a download (Content-Disposition: attachment); used by the fallback. */
   downloadUrl: string;
   name: string;
+  onRegion?: (region: PdfRegion, spot: { top: number; left: number }) => void;
+  marked?: { page: number; box: RegionBox } | null;
 }) {
   const src = usePdfSource(url);
+  const [marking, setMarking] = useState(false);
   if (src === null)
     return (
       <div className="flex h-full items-center justify-center">
@@ -55,10 +69,35 @@ export function PdfViewer({
     </div>
   );
   if (!src) return fallback;
+  if (marking && onRegion)
+    return (
+      <Suspense
+        fallback={
+          <div className="flex h-full items-center justify-center">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          </div>
+        }
+      >
+        <PdfPages src={src} name={name} onRegion={onRegion} marked={marked} onClose={() => setMarking(false)} />
+      </Suspense>
+    );
   return (
-    <object data={src} type="application/pdf" title={name} className="h-full w-full">
-      {fallback}
-    </object>
+    <div className="relative h-full w-full">
+      <object data={src} type="application/pdf" title={name} className="h-full w-full">
+        {fallback}
+      </object>
+      {onRegion && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="absolute bottom-3 right-5 z-10 bg-background/90 shadow-sm backdrop-blur"
+          title="Comment on a part of a page — drag a box over it"
+          onClick={() => setMarking(true)}
+        >
+          <MessageSquarePlus className="size-4" /> Comment on a part
+        </Button>
+      )}
+    </div>
   );
 }
 

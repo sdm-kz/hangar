@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FileText, Inbox, Loader2, MessageSquarePlus, Send, Trash2 } from "lucide-react";
 import { commentCount, countComments, type ReviewTarget } from "@/lib/prReview";
 import { Button } from "@/components/ui/button";
@@ -149,6 +149,7 @@ export function CommentCard({
   sessionId,
   heading,
   code,
+  preview,
   wrap,
   spot,
   closed,
@@ -162,8 +163,9 @@ export function CommentCard({
   sessionId: string;
   /** Where the comment is: "src/a.ts:10–14". */
   heading: string;
-  /** What it is about, shown under the heading. */
-  code: string;
+  /** What it is about, shown under the heading: the text, or (a part of a picture) `preview` instead. */
+  code?: string;
+  preview?: ReactNode;
   /** Wrap its long lines: a document's paragraphs, rather than code. */
   wrap?: boolean;
   spot: Spot;
@@ -237,11 +239,13 @@ export function CommentCard({
       <div className="truncate font-mono text-xs text-muted-foreground" title={heading}>
         {heading}
       </div>
-      <pre
-        className={`max-h-32 overflow-auto rounded bg-muted/60 px-2 py-1 font-mono text-[11px] leading-snug ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : ""}`}
-      >
-        {code}
-      </pre>
+      {preview ?? (
+        <pre
+          className={`max-h-32 overflow-auto rounded bg-muted/60 px-2 py-1 font-mono text-[11px] leading-snug ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : ""}`}
+        >
+          {code}
+        </pre>
+      )}
       {/* relative: the suggestions open over the box, or under it when the card is too near the top. */}
       <div className="relative">
         <SlashSuggestions slash={slash} className={pos.top < SUGGESTIONS_ROOM ? "bottom-auto top-full mb-0 mt-2" : undefined} />
