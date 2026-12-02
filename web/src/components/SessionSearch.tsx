@@ -247,6 +247,7 @@ const SessionRow = memo(function SessionRow({
   nodeName,
   project,
   lastUsed,
+  said,
   onHover,
   onActivate,
 }: {
@@ -257,6 +258,11 @@ const SessionRow = memo(function SessionRow({
   current: boolean;
   /** When its conversation last had a message; null when unknown (yet). */
   lastUsed: string | null;
+  /**
+   * The line of its conversation (name or prompt) that the query matched, when the fields above don't
+   * explain the hit on their own; null otherwise.
+   */
+  said: string | null;
   /** The machine's name for a peer's session; null for this machine's. */
   nodeName: string | null;
   /** The project its folder belongs to; null for none. */
@@ -303,6 +309,11 @@ const SessionRow = memo(function SessionRow({
         {restorable && <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">closed</span>}
       </div>
       <div className="flex flex-col gap-0.5 pl-3.5">
+        {said && (
+          <span className="truncate text-[11px] text-muted-foreground" title="From its conversation">
+            <Highlight text={said} tokens={tokens} />
+          </span>
+        )}
         <span className="truncate font-mono text-[10px] text-muted-foreground">
           {nodeName !== null && (
             <>
@@ -449,10 +460,10 @@ const ConversationRow = memo(function ConversationRow({
 });
 
 /**
- * Claude Code's conversations on this machine that no session of this machine's holds, fetched once per
- * opening of the dialog. Null while the answer is out; empty when it failed (an older server).
+ * Claude Code's conversations on this machine, fetched once per opening of the dialog. Null while the
+ * answer is out; empty when it failed (an older server).
  */
-function useConversations(sessions: SessionInfo[]): ClaudeConversation[] | null {
+function useConversations(): ClaudeConversation[] | null {
   // The node the dialog is shown for, which is the one a picked conversation is resumed on too.
   const api = useApi();
   const [all, setAll] = useState<ClaudeConversation[] | null>(null);
@@ -466,22 +477,40 @@ function useConversations(sessions: SessionInfo[]): ClaudeConversation[] | null 
       gone = true;
     };
   }, [api]);
-  return useMemo(() => {
-    if (!all) return null;
-    // A conversation a session already holds is found as that session; listing it again would offer a
-    // second session on the same conversation.
-    const held = new Set(sessions.filter((s) => !s.nodeId && s.claudeSessionId).map((s) => s.claudeSessionId));
-    return all.filter((c) => !held.has(c.id));
-  }, [all, sessions]);
+  return all;
+}
+
+/**
+ * The line of a session's conversation to show under its name: the one of its name and prompts holding
+ * the most of the terms its own fields don't. Null when its fields already explain the hit.
+ */
+function saidFor(conversation: ClaudeConversation | undefined, ownHay: string, tokens: string[]): string | null {
+  if (!conversation || tokens.length === 0) return null;
+  const missing = tokens.filter((t) => !ownHay.includes(t));
+  if (missing.length === 0) return null;
+  let best: string | null = null;
+  let most = 0;
+  for (const line of [conversation.title, conversation.firstPrompt, conversation.lastPrompt]) {
+    if (!line) continue;
+    const lower = line.toLowerCase();
+    const n = missing.filter((t) => lower.includes(t)).length;
+    if (n > most) {
+      most = n;
+      best = line;
+    }
+  }
+  return best;
 }
 
 /**
  * Search popup over the sidebar's two lists, live sessions and recent launch presets, plus every Claude
  * Code conversation on this machine that neither holds. Matching is a
  * plain all-terms substring search over exactly the fields each row shows, so every hit is visibly
- * explained by the highlighting. Activating a hit opens the session — a closed one included, on its
- * files, with the button that reopens it where the terminal would be — or, for a recent preset,
- * opens the New Session dialog prefilled from it. Either way the popup closes.
+ * explained by the highlighting. A session also matches on its conversation's name and prompts, and
+ * when one of those is what matched, its row shows that line. Activating a hit opens the session — a
+ * closed one included, on its files, with the button that reopens it where the terminal would be — or,
+ * for a recent preset or a conversation, opens the New Session dialog prefilled from it. Either way
+ * the popup closes.
  *
  * The sessions are every machine's: a peer's carry their `nodeId`, are found by its name too, and say
  * which machine they are on. Each session's `id` here is its sessionKey, which is what `onSelect` gets.
@@ -519,14 +548,26 @@ export function SessionSearchDialog({
   // so the observer below has to run again once the row exists.
   const [moreEl, setMoreEl] = useState<HTMLDivElement | null>(null);
 
+  const allConversations = useConversations();
+  // This machine's sessions' conversations, by Claude's id. A session is found by what was said in its
+  // conversation too, which matters most for the closed ones: their name is often all there is to go on.
+  const conversationById = useMemo(
+    () => new Map((allConversations ?? []).map((c) => [c.id, c])),
+    [allConversations]
+  );
+
   // The haystacks are built once per list rather than on every keystroke.
   const sessionIndex = useMemo(
     () =>
-      sessions.map((s) => ({
-        s,
-        hay: haystack([s.name, s.workingDirectory, s.nodeId ? nodeNames?.[s.nodeId] : null, sessionProjects?.[s.id]?.name]),
-      })),
-    [sessions, nodeNames, sessionProjects]
+      sessions.map((s) => {
+        const own = haystack([s.name, s.workingDirectory, s.nodeId ? nodeNames?.[s.nodeId] : null, sessionProjects?.[s.id]?.name]);
+        const conversation = !s.nodeId && s.claudeSessionId ? conversationById.get(s.claudeSessionId) : undefined;
+        const said = conversation
+          ? haystack([conversation.title, conversation.firstPrompt, conversation.lastPrompt])
+          : "";
+        return { s, own, conversation, hay: said ? `${own}\n${said}` : own };
+      }),
+    [sessions, nodeNames, sessionProjects, conversationById]
   );
   const recentIndex = useMemo(
     () =>
@@ -541,7 +582,13 @@ export function SessionSearchDialog({
     [recents, projects]
   );
   const recentProject = useMemo(() => new Map(recentIndex.map((x) => [x.r, x.project])), [recentIndex]);
-  const conversations = useConversations(sessions);
+  // The conversations no session holds, which get rows of their own; a held one is found as its session,
+  // and listing it again would offer a second session on the same conversation.
+  const conversations = useMemo(() => {
+    if (!allConversations) return null;
+    const held = new Set(sessions.filter((s) => !s.nodeId && s.claudeSessionId).map((s) => s.claudeSessionId));
+    return allConversations.filter((c) => !held.has(c.id));
+  }, [allConversations, sessions]);
   const conversationIndex = useMemo(
     () =>
       (conversations ?? []).map((c) => {
@@ -564,6 +611,8 @@ export function SessionSearchDialog({
     () => sessionIndex.filter((x) => matches(tokens, x.hay)).map((x) => x.s),
     [sessionIndex, tokens]
   );
+  // What each shown session's row says from its conversation, for a hit its own fields don't explain.
+  const sessionEntry = useMemo(() => new Map(sessionIndex.map((x) => [x.s.id, x])), [sessionIndex]);
   const recentHits = useMemo(
     () => recentIndex.filter((x) => matches(tokens, x.hay)).map((x) => x.r),
     [recentIndex, tokens]
@@ -713,6 +762,7 @@ export function SessionSearchDialog({
                   nodeName={s.nodeId ? (nodeNames?.[s.nodeId] ?? "another machine") : null}
                   project={sessionProjects?.[s.id] ?? null}
                   lastUsed={lastUsed.get(s.id) ?? null}
+                  said={saidFor(sessionEntry.get(s.id)?.conversation, sessionEntry.get(s.id)?.own ?? "", tokens)}
                   onHover={setActiveKey}
                   onActivate={activate}
                 />
