@@ -111,7 +111,7 @@ public static class SideQuestionStore
                 var dir = Path.GetDirectoryName(full)!;
                 Directory.CreateDirectory(dir);
                 SessionDataFolder.Claim(dir);
-                File.WriteAllBytes(tmp, bytes);
+                StateFile.WriteFlushed(tmp, bytes);
                 File.Move(tmp, full, overwrite: true);
             }
             catch

@@ -104,7 +104,7 @@ public sealed class StatusLineStore
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     var temp = path + ".tmp";
-                    File.WriteAllText(temp, json);
+                    StateFile.WriteFlushed(temp, json);
                     File.Move(temp, path, overwrite: true);
                 }
                 return _file = path;

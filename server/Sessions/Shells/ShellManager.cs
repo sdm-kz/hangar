@@ -418,7 +418,7 @@ public sealed class ShellManager : IDisposable
                     .ToList();
                 Directory.CreateDirectory(Path.GetDirectoryName(_stateFile)!);
                 var tmp = _stateFile + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(entries, JsonOpts));
+                StateFile.WriteFlushed(tmp, JsonSerializer.Serialize(entries, JsonOpts));
                 File.Move(tmp, _stateFile, overwrite: true);
             }
         }

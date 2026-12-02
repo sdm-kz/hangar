@@ -46,7 +46,7 @@ public static class ClaudeBypassStore
 
             // Atomic-ish replace to avoid a torn write.
             var tmp = path + ".hangar.tmp";
-            File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            StateFile.WriteFlushed(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             if (File.Exists(path))
             {
                 try { File.Replace(tmp, path, null); }

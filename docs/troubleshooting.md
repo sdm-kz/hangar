@@ -57,6 +57,11 @@ an update: the permission belongs to the build before. Remove Hangar Tray App fr
 capture again and allow it, and run `scripts/setup-macos-signing.sh` so the next update keeps it. See
 [tray/README.md](../tray/README.md#platform-notes) for Wayland.
 
+**Closed sessions are gone after a crash or power cut.** Look in `<data>/logs/hangar.log` for "Could not load
+persisted sessions". The file that failed is kept as `sessions.json.unreadable`, and the app loads
+`sessions.json.bak` in its place. Any single conversation can also be reopened from the session
+search's **Claude Code** section, which reads Claude's own transcripts rather than Hangar's records.
+
 **Update button never appears.** The staging folder the script used is not the one the app watches.
 Check `Update:StagingPath` in the install's `appsettings.Local.json` / `appsettings.json`, or pass
 `-Staging`.

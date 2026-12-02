@@ -2096,15 +2096,14 @@ public sealed class SessionManager : IDisposable
         try
         {
             if (!File.Exists(_stateFile)) return;
-            var saved = JsonSerializer.Deserialize<List<PersistedSession>>(File.ReadAllText(_stateFile));
-            if (saved is null) return;
+            var text = File.ReadAllText(_stateFile);
             // Inside the try, not after it: a null entry or one with no id throws here, and that is a
             // statement about the file — it belongs in the repair below rather than out of the
             // constructor, where it would stop the app from starting at all.
-            foreach (var p in saved)
-                if (p is not null && !string.IsNullOrWhiteSpace(p.Id)) _restorable[p.Id] = p;
+            if (!ReadPersisted(text)) return;
             if (!_restorable.IsEmpty)
                 _log.LogInformation("Loaded {Count} restorable session(s) from a previous run", _restorable.Count);
+            KeepBackup(text);
         }
         // A failed read leaves _restorable empty, and the first save of the run would then write that
         // emptiness back: every session from the previous run gone from the file, and with it the name,
@@ -2130,6 +2129,54 @@ public sealed class SessionManager : IDisposable
             _log.LogWarning(ex, "Could not load persisted sessions from {File}; setting it aside", _stateFile);
             _restorable.Clear();
             _stateUnreadable = !StateFile.SetAside(_stateFile, _log, "sessions");
+            // Once it is out of the way, the copy taken at the last good start is the best there is: it
+            // misses only what changed since then, where starting empty misses everything.
+            if (!_stateUnreadable) LoadBackup();
+        }
+    }
+
+    /// <summary>The copy of the sessions file taken at the last start that read it cleanly.</summary>
+    private string BackupFile => _stateFile + ".bak";
+
+    /// <summary>Fill <see cref="_restorable"/> from a sessions file's text. False when it holds no list.</summary>
+    private bool ReadPersisted(string text)
+    {
+        var saved = JsonSerializer.Deserialize<List<PersistedSession>>(text);
+        if (saved is null) return false;
+        foreach (var p in saved)
+            if (p is not null && !string.IsNullOrWhiteSpace(p.Id)) _restorable[p.Id] = p;
+        return true;
+    }
+
+    /// <summary>
+    /// Keep the sessions file that just loaded as <see cref="BackupFile"/>, for the start that finds the
+    /// real one unusable. The atomic, flushed swap in <see cref="StateFile.Write"/> should make that start
+    /// impossible, but a disk that acknowledges a flush it has not done can still produce one. When it
+    /// does, this copy is the difference between losing a few hours of changes and losing every closed
+    /// session the app knows about. Taken once a start rather than on every save, because the file runs
+    /// to megabytes and is saved on every rename, colour change and exit.
+    /// </summary>
+    private void KeepBackup(string text)
+    {
+        if (_restorable.IsEmpty) return; // nothing worth keeping, and an empty copy would replace a full one
+        try { StateFile.Write(BackupFile, text); }
+        catch (Exception ex) { _log.LogWarning(ex, "Could not back up {File}", _stateFile); }
+    }
+
+    /// <summary>Fall back to <see cref="BackupFile"/> after the sessions file itself failed to load.</summary>
+    private void LoadBackup()
+    {
+        try
+        {
+            if (!File.Exists(BackupFile)) return;
+            if (!ReadPersisted(File.ReadAllText(BackupFile))) return;
+            _log.LogWarning("Loaded {Count} restorable session(s) from the backup {File} instead; changes " +
+                "since it was taken are lost", _restorable.Count, BackupFile);
+        }
+        catch (Exception ex)
+        {
+            _restorable.Clear();
+            _log.LogWarning(ex, "The backup {File} could not be loaded either", BackupFile);
         }
     }
 

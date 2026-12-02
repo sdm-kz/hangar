@@ -49,7 +49,7 @@ public static class ClaudeCommandStore
                     if (current == content) continue;
                 }
                 var tmp = path + ".hangar.tmp";
-                File.WriteAllText(tmp, content, new UTF8Encoding(false));
+                StateFile.WriteFlushed(tmp, content);
                 File.Move(tmp, path, overwrite: true);
                 written.Add(file);
             }

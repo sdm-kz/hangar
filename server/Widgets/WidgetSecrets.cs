@@ -149,7 +149,7 @@ public sealed class WidgetSecrets
                 using (File.Create(tmp)) { }
                 File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             }
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_sealed));
+            StateFile.WriteFlushed(tmp, JsonSerializer.Serialize(_sealed));
             File.Move(tmp, _file, overwrite: true);
         }
         catch (Exception ex)

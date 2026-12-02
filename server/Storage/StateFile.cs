@@ -52,7 +52,7 @@ internal static class StateFile
         var tmp = $"{file}.{Environment.ProcessId}.tmp";
         try
         {
-            File.WriteAllText(tmp, json);
+            WriteFlushed(tmp, json);
             File.Move(tmp, file, overwrite: true);
         }
         catch
@@ -63,6 +63,31 @@ internal static class StateFile
             try { File.Delete(tmp); } catch { /* ignored */ }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Fill <paramref name="path"/> with <paramref name="text"/> (UTF-8, no BOM, as
+    /// <see cref="File.WriteAllText(string, string?)"/> writes it) and make sure the bytes are on the
+    /// disk before returning. Use it for the temporary file of every write-then-rename swap.
+    /// </summary>
+    /// <remarks>
+    /// <para>The swap alone is not enough when the power goes. NTFS journals the rename (metadata) but
+    /// not the file's data, and the write-back cache may still hold that data when the machine dies.
+    /// The rename can then survive while the data does not, and after the reboot the file has its new
+    /// length but reads back as zeros. That is exactly how sessions.json came back as 1.7 MB of NUL
+    /// bytes after a power cut on 2026-12-02 and took every closed session with it. Flushing
+    /// (<c>FlushFileBuffers</c>) before the rename orders the two: the rename can only land once the
+    /// new contents are already safe.</para>
+    /// </remarks>
+    public static void WriteFlushed(string path, string text) =>
+        WriteFlushed(path, new System.Text.UTF8Encoding(false).GetBytes(text));
+
+    /// <inheritdoc cref="WriteFlushed(string, string)"/>
+    public static void WriteFlushed(string path, byte[] bytes)
+    {
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        fs.Write(bytes);
+        fs.Flush(flushToDisk: true);
     }
 
     /// <summary>
