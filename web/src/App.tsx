@@ -84,6 +84,8 @@ export function App() {
   const confirm = useConfirm();
   const [auth, setAuth] = useState<AuthStatus>("loading");
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const shownSessions = useRef(sessions);
+  shownSessions.current = sessions;
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [waitingIds, setWaitingIds] = useState<Set<string>>(() => new Set()); // waiting on a prompt
   const [compactingIds, setCompactingIds] = useState<Set<string>>(() => new Set()); // compacting the conversation
@@ -302,13 +304,31 @@ export function App() {
     }
   }, []);
 
+  // The list last taken from the server, as text, and the ETag a poll got it with (null from the
+  // stream, which sends none). Both describe what is showing only while nothing has changed the list
+  // since: a rename or a new session written straight into it, say.
+  const fromServer = useRef<{ list: SessionInfo[]; json: string; etag: string | null }>({
+    list: [],
+    json: "",
+    etag: null,
+  });
+
   // Apply a fresh session list (from a poll or a stream push): sort newest-first and keep the
   // selection valid. Shared by refresh() and the live stream so both paths behave identically.
-  const applySessions = useCallback((incoming: SessionInfo[]) => {
+  // The same list as the one showing is dropped: redrawing a thousand sidebar rows for nothing is
+  // a freeze you can feel, and the poll and the stream bring the same list several times a minute.
+  const applySessions = useCallback((incoming: SessionInfo[], etag: string | null = null) => {
     // Newest sessions first (top), oldest last — by creation time.
     const list = [...incoming].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
+    const json = JSON.stringify(list);
+    const last = fromServer.current;
+    if (json === last.json && shownSessions.current === last.list) {
+      if (etag) last.etag = etag;
+      return;
+    }
+    fromServer.current = { list, json, etag };
     setSessions(list);
     // Keep a valid current selection (e.g. restored from the URL) — a closed session included: it
     // opens on its files and its diff, with the terminal replaced by the button that reopens it, so
@@ -322,7 +342,11 @@ export function App() {
 
   const refresh = useCallback(async () => {
     try {
-      applySessions(await api.listSessions());
+      // The ETag goes back only while the list it names is the one showing: a 304 then means there is
+      // nothing to do. Anything else asks for the list in full, which puts right whatever changed it.
+      const last = fromServer.current;
+      const fresh = await api.listSessionsIfChanged(shownSessions.current === last.list ? last.etag : null);
+      if (fresh) applySessions(fresh.value, fresh.etag);
     } catch {
       // 401 handled by api layer clearing token; flip to login.
       if (!getToken()) setAuth("anon");

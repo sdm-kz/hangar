@@ -634,7 +634,22 @@ internal static class Program
             return Results.Accepted();
         });
 
-        app.MapGet("/api/sessions", (SessionManager mgr) => Results.Ok(mgr.List()));
+        // The session list, polled every few seconds by each open page as a backstop to the stream. With a
+        // thousand sessions it is most of a megabyte, nearly always the same as last time: so it carries an
+        // ETag, and a page that sends back the one it holds gets 304 and nothing else.
+        app.MapGet("/api/sessions", (HttpContext http, SessionManager mgr,
+            Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+        {
+            var body = JsonSerializer.SerializeToUtf8Bytes(mgr.List(), json.Value.SerializerOptions);
+            var etag = $"\"{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body), 0, 8)}\"";
+            http.Response.Headers.ETag = etag;
+            http.Response.Headers.CacheControl = "no-cache";
+            // Compared through the parsed header, so a proxy that compressed the answer and weakened its
+            // ETag to W/"…" still gets its 304.
+            return http.Request.GetTypedHeaders().IfNoneMatch.Any(t => t.Tag.Equals(etag) || t.Tag.Equals("*"))
+                ? Results.StatusCode(StatusCodes.Status304NotModified)
+                : Results.Bytes(body, "application/json; charset=utf-8");
+        });
 
         // Whether Claude's hooks in ~/.claude/settings.json point at this instance, for the UI to say so
         // when they don't. Not under /api/hooks, which skips the token check for claude's own callbacks.

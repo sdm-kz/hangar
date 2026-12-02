@@ -119,7 +119,8 @@ class ApiError extends Error {
   }
 }
 
-async function requestAt<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Send a request with this page's login; an answer that isn't a success (304 aside) is thrown. */
+async function responseAt(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -131,7 +132,7 @@ async function requestAt<T>(path: string, init: RequestInit = {}): Promise<T> {
     dropToken(token);
     throw new ApiError(401, "unauthorized");
   }
-  if (!res.ok) {
+  if (!res.ok && res.status !== 304) {
     let msg = res.statusText;
     let body: unknown;
     try {
@@ -140,10 +141,29 @@ async function requestAt<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch { /* ignore */ }
     throw new ApiError(res.status, msg, body);
   }
+  return res;
+}
+
+async function requestAt<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await responseAt(path, init);
   if (res.status === 204 || res.headers.get("content-length") === "0")
     return undefined as T;
   const text = await res.text();
   return text ? (JSON.parse(text) as T) : (undefined as T);
+}
+
+/**
+ * GET `path`, unless it still holds what `etag` names: then null, and nothing came over the wire. Otherwise
+ * the answer and the ETag it came with, for the next call. A server that sends none answers in full each time.
+ */
+async function requestIfChangedAt<T>(
+  path: string,
+  etag: string | null
+): Promise<{ value: T; etag: string | null } | null> {
+  // Set by hand, If-None-Match also keeps the browser's own cache out of it, so a 304 reaches here.
+  const res = await responseAt(path, etag ? { headers: { "If-None-Match": etag } } : {});
+  if (res.status === 304) return null;
+  return { value: (await res.json()) as T, etag: res.headers.get("ETag") };
 }
 
 /**
@@ -250,6 +270,10 @@ function createApi(base: string) {
     },
     listSessions(): Promise<SessionInfo[]> {
       return request("/api/sessions");
+    },
+    /** The session list unless it is still the one `etag` names (then null), for the backstop poll. */
+    listSessionsIfChanged(etag: string | null) {
+      return requestIfChangedAt<SessionInfo[]>(under("/api/sessions"), etag);
     },
     // Ids of sessions Claude is actively generating in; polled frequently to drive the "active" dot.
     sessionActivity(): Promise<string[]> {
