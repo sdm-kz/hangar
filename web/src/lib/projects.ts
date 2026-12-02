@@ -27,11 +27,23 @@ export function isUnder(dir: string, link: string): boolean {
 }
 
 /**
+ * projectForDir's answers, per project list and folder. The sidebar asks it several times per row on
+ * every render, and each answer normalizes every folder of every project: with a thousand sessions
+ * and a hundred linked folders that was most of a session switch. A project list is never changed in
+ * place (a change arrives as a new one), so an answer holds for as long as its list does.
+ */
+const projectAnswers = new WeakMap<readonly Project[], Map<string, Project | null>>();
+
+/**
  * The project a folder belongs to, or null. When two projects link overlapping paths the deeper link
  * wins — a project linking `C:\git\app\web` is a more specific statement about that folder than one
  * linking `C:\git`, and honouring the specific one is what lets a sub-tree be split out.
  */
 export function projectForDir(dir: string, projects: readonly Project[]): Project | null {
+  let answers = projectAnswers.get(projects);
+  if (!answers) projectAnswers.set(projects, (answers = new Map()));
+  const known = answers.get(dir);
+  if (known !== undefined) return known;
   let best: Project | null = null;
   let bestLen = -1;
   for (const p of projects)
@@ -43,6 +55,7 @@ export function projectForDir(dir: string, projects: readonly Project[]): Projec
         bestLen = len;
       }
     }
+  answers.set(dir, best);
   return best;
 }
 
