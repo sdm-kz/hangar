@@ -893,17 +893,6 @@ export default function Editor({ id }: { id: string }) {
             {toast}
           </div>
         )}
-        {confirmClose && (
-          <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-panel px-4 py-2.5 shadow-xl">
-            <span>Discard {pages.length > 1 ? `these ${pages.length} screenshots` : "this screenshot"}?</span>
-            <button className="rounded-md border border-border px-2.5 py-1 hover:bg-muted" onClick={() => setConfirmClose(false)}>
-              Keep editing <kbd>Esc</kbd>
-            </button>
-            <button className="rounded-md bg-danger px-2.5 py-1 text-white hover:brightness-110" onClick={close}>
-              Discard <kbd className="border-white/30 bg-white/15 text-white">↵</kbd>
-            </button>
-          </div>
-        )}
       </div>
       <Splitter
         axis="y"
@@ -996,6 +985,28 @@ export default function Editor({ id }: { id: string }) {
         />
         )}
       </div>
+      {confirmClose && (
+        // The whole window dims behind the question: nothing else answers until it's settled, and a
+        // press on the dimmed part means "keep editing", like Esc.
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim animate-[scrim-in_120ms_ease-out]"
+          onClick={(e) => e.target === e.currentTarget && setConfirmClose(false)}
+        >
+          <div
+            role="alertdialog"
+            aria-labelledby="discard-question"
+            className="flex items-center gap-3 rounded-xl border border-border bg-panel px-4 py-2.5 shadow-xl"
+          >
+            <span id="discard-question">Discard {pages.length > 1 ? `these ${pages.length} screenshots` : "this screenshot"}?</span>
+            <button className="rounded-md border border-border px-2.5 py-1 hover:bg-muted" onClick={() => setConfirmClose(false)}>
+              Keep editing <kbd>Esc</kbd>
+            </button>
+            <button className="rounded-md bg-danger px-2.5 py-1 text-white hover:brightness-110" onClick={close}>
+              Discard <kbd className="border-white/30 bg-white/15 text-white">↵</kbd>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -16,6 +16,8 @@
   --accent-foreground: oklch(0.99 0 0);
   --danger: oklch(0.577 0.245 27.325);
   --ok: oklch(0.62 0.15 150);
+  /* Over the window while it asks a question, so the question is the one thing lit. */
+  --scrim: oklch(0 0 0 / 35%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -30,6 +32,7 @@
     --accent: oklch(0.72 0.16 37);
     --danger: oklch(0.7 0.19 22);
     --ok: oklch(0.72 0.15 150);
+    --scrim: oklch(0 0 0 / 55%);
   }
 }
 
@@ -45,6 +48,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-danger: var(--danger);
   --color-ok: var(--ok);
+  --color-scrim: var(--scrim);
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
 }
 
@@ -71,6 +75,10 @@ body.overlay {
 
 input, textarea {
   user-select: text;
+}
+
+@keyframes scrim-in {
+  from { opacity: 0; }
 }
 
 @layer base {
