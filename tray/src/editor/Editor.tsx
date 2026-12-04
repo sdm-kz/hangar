@@ -53,11 +53,18 @@ const NEW_TARGET_KEY = "snap.newSession";
 function loadNewTarget(): NewSessionTarget {
   try {
     const t = JSON.parse(localStorage.getItem(NEW_TARGET_KEY) ?? "null") as Partial<NewSessionTarget> | null;
-    if (t) return { folder: t.folder ?? "", name: "", projectId: t.projectId ?? null, groupId: t.groupId ?? null };
+    if (t)
+      return {
+        folder: t.folder ?? "",
+        name: "",
+        projectId: t.projectId ?? null,
+        groupId: t.groupId ?? null,
+        chat: t.chat === true,
+      };
   } catch {
     /* storage unavailable or garbled: start empty */
   }
-  return { folder: "", name: "", projectId: null, groupId: null };
+  return { folder: "", name: "", projectId: null, groupId: null, chat: false };
 }
 function saveNewTarget({ name: _name, ...t }: NewSessionTarget) {
   try {

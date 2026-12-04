@@ -111,7 +111,9 @@ session in Hangar, to be sent from there or by its auto-send. Needs a Hangar tha
 `POST /api/sessions/{id}/postponed/items`; an older one says to update it.
 
 **New session** (the `+` over the session list) starts a session for the capture instead of sending
-it to a running one. Give it a name (optional; left blank, it is named after its folder), pick a project
+it to a running one. Give it a name (optional; left blank, it is named after its folder), choose whether
+Hangar opens it on its chat or its terminal (saved as the session's own view, which a browser that hasn't
+chosen one for it goes by; needs a Hangar with `POST /api/sessions/{id}/ui`), pick a project
 (optional: the list is A–Z with each project's icon and colour, and typing narrows it by name or folder),
 the folder (its project's folders and the latest recent ones are one click away, and the Recent box
 searches all of them; with a local server, Browse opens a folder picker) and a group of that project

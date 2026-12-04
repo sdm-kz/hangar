@@ -453,6 +453,15 @@ impl Client {
         res.json().await.map_err(|e| ApiError::Failed(e.to_string()))
     }
 
+    /// Whether the session opens on its chat or its terminal in Hangar, saved as the session's own view
+    /// (web: lib/chatView.ts), which a browser that hasn't chosen for that session goes by.
+    pub async fn set_chat_view(&self, session_id: &str, chat: bool) -> Result<(), ApiError> {
+        let url = self.session_url(session_id, &["ui"])?;
+        let body = serde_json::json!({ "state": { "chat": chat } });
+        self.send(self.request_url(reqwest::Method::POST, url)?.json(&body)).await?;
+        Ok(())
+    }
+
     /// Stash `text` and the uploaded `images` in the session's postponed messages, to be sent later
     /// from Hangar (or by its auto-send) instead of now.
     pub async fn postpone(&self, session_id: &str, text: &str, images: &[String]) -> Result<(), ApiError> {
@@ -853,6 +862,20 @@ mod tests {
         mkdir.assert_async().await;
         upload.assert_async().await;
         create.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn chat_view_is_saved_as_the_sessions_own() {
+        let mut server = mockito::Server::new_async().await;
+        let ui = server
+            .mock("POST", "/api/sessions/s1/ui")
+            .match_body(mockito::Matcher::Json(serde_json::json!({ "state": { "chat": true } })))
+            .with_body(r#"{"state":{"chat":true}}"#)
+            .create_async()
+            .await;
+        let client = Client::new(Credentials { base: Url::parse(&server.url()).unwrap(), token: None, local: false });
+        client.set_chat_view("s1", true).await.unwrap();
+        ui.assert_async().await;
     }
 
     #[tokio::test]

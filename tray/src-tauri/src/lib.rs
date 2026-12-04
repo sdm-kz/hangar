@@ -675,7 +675,8 @@ struct StartedSession {
 }
 
 /// Start a new session in `x-folder` (optionally named `x-name`, and filed by `x-project-id`,
-/// `x-group-id`), told the message (`x-text`) and shown the PNGs in the request body (see [`split_images`]). The pictures go into the
+/// `x-group-id`), told the message (`x-text`) and shown the PNGs in the request body (see [`split_images`]).
+/// `x-chat` ("1" or "0") is the view it opens on in Hangar, its chat or its terminal. The pictures go into the
 /// folder's uploads first and their paths into the first prompt, which is how a session that isn't
 /// running yet can be handed them: Claude reads an image it is given the path of.
 #[tauri::command]
@@ -688,6 +689,11 @@ async fn start_session(app: AppHandle, request: Request<'_>) -> Result<StartedSe
     let group = header_text(&request, "x-group-id").filter(|s| !s.is_empty());
     let name = header_text(&request, "x-name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
     let text = header_text(&request, "x-text").unwrap_or_default();
+    let chat = match header_text(&request, "x-chat").as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    };
 
     let (client, server) = client(&app)?;
     // Before anything is written there: the upload creates the folders it needs, and a mistyped path
@@ -709,6 +715,13 @@ async fn start_session(app: AppHandle, request: Request<'_>) -> Result<StartedSe
             prompt: &initial_prompt(&text, &images),
         })
         .await?;
+    // A convenience, like the recents: the session runs either way, and opens on the terminal if this
+    // didn't take.
+    if let Some(chat) = chat {
+        if let Err(e) = client.set_chat_view(&created.id, chat).await {
+            log::warn!("Could not set the session's view: {e}");
+        }
+    }
     if let Err(e) = client.add_recent_folder(&folder).await {
         log::warn!("Could not remember the folder: {e}");
     }

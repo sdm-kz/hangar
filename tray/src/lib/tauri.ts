@@ -90,6 +90,8 @@ export interface NewSessionTarget {
   name: string;
   projectId: string | null;
   groupId: string | null;
+  /** Open it in Hangar on its chat rather than its terminal. */
+  chat: boolean;
 }
 
 export interface StartedSession {
@@ -186,6 +188,7 @@ export const api = {
         "x-name": encodeURIComponent(target.name.trim()),
         "x-project-id": encodeURIComponent(target.projectId ?? ""),
         "x-group-id": encodeURIComponent(target.groupId ?? ""),
+        "x-chat": target.chat ? "1" : "0",
         "x-text": encodeURIComponent(text),
       },
     }),

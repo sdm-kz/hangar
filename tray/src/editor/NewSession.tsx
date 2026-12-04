@@ -1,6 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { ArrowLeft, Check, ChevronDown, FolderOpen, History, Loader2, Search, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  FolderOpen,
+  History,
+  Loader2,
+  MessageSquare,
+  Search,
+  TerminalSquare,
+  X,
+} from "lucide-react";
 import type { ApiError, NewSessionOptions, NewSessionTarget, ProjectChoice } from "@/lib/tauri";
 import { projectIcon } from "@web/lib/groupIcons";
 import { sessionColor } from "@web/lib/sessionColors";
@@ -20,8 +31,9 @@ const RECENTS_SHOWN = 8;
 
 /**
  * Where a session started from this capture will run, in place of the session list: its name
- * (optional), a project (optional), the folder, and a group of that project (optional). The message
- * box above becomes its first prompt, and the picture goes with it.
+ * (optional), whether Hangar opens it on its chat or its terminal, a project (optional), the folder, and
+ * a group of that project (optional). The message box above becomes its first prompt, and the picture
+ * goes with it.
  *
  * A project offers its folders as one-click picks; any other folder is fine too, and one that no
  * project has yet is linked into the chosen project when the session starts. A folder that is
@@ -95,6 +107,8 @@ export function NewSessionPanel(props: {
               className="h-7 min-w-0 rounded-md border border-border bg-background px-2 outline-none placeholder:text-muted-foreground/70 focus:border-accent/70"
             />
           </label>
+
+          <ViewSwitch chat={value.chat} onChange={(chat) => set({ chat })} />
 
           <div className="flex flex-col gap-1">
             <span className="text-muted-foreground">Project</span>
@@ -217,6 +231,36 @@ export function NewSessionPanel(props: {
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Open the session in Hangar on its chat or on its terminal, as the web UI's New session dialog offers.
+ * Either way the other is a click away there. Remembered for the next capture, like the folder.
+ */
+function ViewSwitch({ chat, onChange }: { chat: boolean; onChange(chat: boolean): void }) {
+  const option = (on: boolean, Icon: typeof TerminalSquare, label: string, title: string) => (
+    <button
+      type="button"
+      title={title}
+      aria-pressed={chat === on}
+      onClick={() => onChange(on)}
+      className={clsx(
+        "flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-0.5",
+        chat === on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      <Icon size={13} className="shrink-0" /> {label}
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Open in" className="flex items-center gap-2">
+      <span className="shrink-0 text-muted-foreground">Open in</span>
+      <div className="flex flex-1 items-center gap-0.5 rounded-md bg-muted p-0.5">
+        {option(true, MessageSquare, "Chat", "Open the session on its chat in Hangar")}
+        {option(false, TerminalSquare, "Terminal", "Open the session on its terminal in Hangar")}
+      </div>
     </div>
   );
 }
