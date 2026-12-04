@@ -105,7 +105,7 @@ interface ItemText {
 // The text an item not drawn yet would show, near enough to count its matches by. Kept by the item's
 // key — every read of the transcript makes the items anew, from the same strings — since a tool's input
 // is parsed to lay it out, and a long session has thousands.
-function itemText(item: ChatItem, cache: Map<string, ItemText>): string {
+export function itemText(item: ChatItem, cache: Map<string, ItemText> = new Map()): string {
   const input = item.kind === "tool" ? item.input : null;
   const source = item.kind === "tool" ? item.result?.text : item.text;
   const hit = cache.get(item.key);

@@ -30,7 +30,7 @@ import { usePersistentZoom, ZoomControls, ZOOM_LEVELS } from "./ZoomControls";
 import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
 import { SelectionActions, type SelectionAction } from "./SelectionActions";
-import { foldsAround, useChatFind } from "./ChatFind";
+import { foldsAround, itemText, useChatFind } from "./ChatFind";
 import { flashRange, MarkMargin, MarksButton, MarksPanel, useMarkPaint } from "./ChatMarks";
 import { CopyButton } from "./CopyPathButton";
 import type { Activity } from "./ActivityMark";
@@ -64,7 +64,7 @@ import {
   stepsOf,
   takeChatMarksRequest,
   useChatMarks,
-  type ChatMark,
+  type MarkAnchor,
 } from "@/lib/chatMarks";
 import { reveal } from "@/lib/codeNav";
 import { readSideOverlay, useSideQuestions, type SideOverlay, type SideQuestion } from "@/lib/sideQuestions";
@@ -698,9 +698,9 @@ export function ChatView({
     []
   );
   // Going to a mark from the list: drawn first if it is further back than the chat has drawn.
-  const goingTo = useRef<ChatMark | null>(null);
+  const goingTo = useRef<MarkAnchor | null>(null);
   const showMark = useCallback(
-    (mark: ChatMark) => {
+    (mark: MarkAnchor) => {
       const content = contentRef.current;
       if (!content) return;
       let range = markRange(content, mark);
@@ -721,7 +721,7 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [closeMarks]
   );
-  const goToMark = (mark: ChatMark) => {
+  const goToMark = (mark: MarkAnchor) => {
     const i = order.get(mark.itemKey);
     if (i === undefined) return;
     if (i < hidden) {
@@ -735,6 +735,40 @@ export function ChatView({
     goingTo.current = null;
     showMark(mark);
   }, [shown, order, hidden, showMark]);
+
+  // A click on the quote of a reply sent: to the text it quotes, the latest place before the reply that
+  // has it. Looked for in the page where the item is drawn, as a mark is; further back, in the item's
+  // Markdown, with what Markdown adds to the words left out.
+  const goToQuoted = (replyKey: string, quote: string) => {
+    const content = contentRef.current;
+    const at = order.get(replyKey);
+    if (!content || at === undefined) return;
+    const bare = (s: string) => s.replace(/[\s`*_~#>|\[\]]/g, "");
+    const needle = bare(quote);
+    if (!needle) return;
+    for (let i = at - 1; i >= 0; i--) {
+      const item = items[i];
+      // A reply's own quote isn't where the words are from: what was written under it is.
+      const text = item.kind === "user" ? (splitQuote(item.text)?.rest ?? item.text) : itemText(item);
+      const anchor = { itemKey: item.key, quote, n: Infinity };
+      if ((i >= hidden && item.kind !== "user" && markRange(content, anchor)) || bare(text).includes(needle)) {
+        goToMark(anchor);
+        return;
+      }
+    }
+  };
+  const onQuoteClick = (e: React.MouseEvent | React.KeyboardEvent) => {
+    const el = (e.target as Element).closest?.("[data-reply-quote]");
+    if (!el) return;
+    if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
+    // The end of picking out some of the quote's words is no click on it.
+    if (e.type === "click" && !window.getSelection()?.isCollapsed) return;
+    const key = el.closest("[data-find-key]")?.getAttribute("data-find-key");
+    const quote = el.getAttribute("data-reply-quote");
+    if (!key || !quote) return;
+    e.preventDefault();
+    goToQuoted(key, quote);
+  };
 
   // Marks, find and zoom: in the corner, or in the line a message of yours is pinned in while there is one.
   const cornerControls = (
@@ -795,6 +829,8 @@ export function ChatView({
             <div
               ref={contentRef}
               style={{ zoom }}
+              onClick={onQuoteClick}
+              onKeyDown={onQuoteClick}
               className={cn(
                 "mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4",
                 marks.marks.length > 0 && "max-sm:pl-7"
@@ -1174,7 +1210,16 @@ function UserText({ text }: { text: string }) {
   if (!reply) return <>{text}</>;
   return (
     <>
-      <span className="mb-1.5 block border-l-2 border-primary/60 pl-2 text-muted-foreground">{reply.quote}</span>
+      {/* A click goes to what it quotes (see ChatView's goToQuoted): the chat hears it, the row is memoized. */}
+      <span
+        role="link"
+        tabIndex={0}
+        data-reply-quote={reply.quote}
+        title="Go to the quoted text"
+        className="mb-1.5 block cursor-pointer rounded-sm border-l-2 border-primary/60 pl-2 text-muted-foreground hover:bg-primary/10 hover:text-foreground"
+      >
+        {reply.quote}
+      </span>
       {reply.rest}
     </>
   );
