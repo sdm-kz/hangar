@@ -138,6 +138,10 @@ pub struct ServerProject {
     pub name: String,
     #[serde(default)]
     pub color: Option<String>,
+    /// A name from the web UI's icon set (`web/src/lib/groupIcons.ts`); None, or one this app doesn't
+    /// know, draws the default. Missing from a Hangar that predates project icons.
+    #[serde(default)]
+    pub icon: Option<String>,
     /// The folders linked to it; a session belongs to the project whose folder it runs in.
     #[serde(default)]
     pub folders: Vec<String>,
@@ -184,6 +188,8 @@ pub struct SlashCommand {
 /// Where a new session is to run and be filed, and what it is told first.
 pub struct NewSession<'a> {
     pub folder: &'a str,
+    /// What to call it; None leaves the name to the server (the folder's).
+    pub name: Option<&'a str>,
     pub project_id: Option<&'a str>,
     pub group_id: Option<&'a str>,
     pub prompt: &'a str,
@@ -408,6 +414,7 @@ impl Client {
     pub async fn create_session(&self, s: &NewSession<'_>) -> Result<CreatedSession, ApiError> {
         let body = serde_json::json!({
             "workingDirectory": s.folder,
+            "name": s.name,
             "initialPrompt": s.prompt,
             "projectId": s.project_id,
             "groupId": s.group_id,
@@ -647,8 +654,8 @@ mod tests {
     #[test]
     fn picker_fills_in_project_folder_and_busy() {
         let projects = vec![
-            ServerProject { id: "p-git".into(), name: "Git".into(), color: Some("blue".into()), folders: vec![], groups: vec![] },
-            ServerProject { id: "p-home".into(), name: "Home".into(), color: None, folders: vec![], groups: vec![] },
+            ServerProject { id: "p-git".into(), name: "Git".into(), color: Some("blue".into()), icon: None, folders: vec![], groups: vec![] },
+            ServerProject { id: "p-home".into(), name: "Home".into(), color: None, icon: None, folders: vec![], groups: vec![] },
         ];
         let mut a = session("a", "C:\\Git\\myproject\\", "Running", "1");
         a.project_id = Some("p-home".into());
@@ -820,6 +827,7 @@ mod tests {
             .mock("POST", "/api/sessions")
             .match_body(mockito::Matcher::Json(serde_json::json!({
                 "workingDirectory": "C:/work",
+                "name": "Look into it",
                 "initialPrompt": "look",
                 "projectId": "p1",
                 "groupId": null,
@@ -832,7 +840,13 @@ mod tests {
         let path = client.upload_to_folder("C:/work/.hangar/uploads", "pasted.png", b"png").await.unwrap();
         assert_eq!(path, "C:/work/.hangar/uploads/pasted.png");
         let created = client
-            .create_session(&NewSession { folder: "C:/work", project_id: Some("p1"), group_id: None, prompt: "look" })
+            .create_session(&NewSession {
+                folder: "C:/work",
+                name: Some("Look into it"),
+                project_id: Some("p1"),
+                group_id: None,
+                prompt: "look",
+            })
             .await
             .unwrap();
         assert_eq!((created.id.as_str(), created.name.as_str(), created.group_id), ("s1", "work", None));

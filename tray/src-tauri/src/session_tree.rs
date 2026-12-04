@@ -320,6 +320,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             color: None,
+            icon: None,
             folders: folders.iter().map(|f| f.to_string()).collect(),
             groups: vec![],
         }

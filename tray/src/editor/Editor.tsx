@@ -48,17 +48,18 @@ import { filterSessions, keepSelection, stepSelection } from "./sessions";
 import { FIT, panBy, percent, place, scaleOf, stepZoom, zoomTo, type Size, type View } from "./view";
 
 // The new-session form starts where it was left: the next capture tends to belong to the same work.
+// Not the name, though: that is this session's, and the next one is another.
 const NEW_TARGET_KEY = "snap.newSession";
 function loadNewTarget(): NewSessionTarget {
   try {
     const t = JSON.parse(localStorage.getItem(NEW_TARGET_KEY) ?? "null") as Partial<NewSessionTarget> | null;
-    if (t) return { folder: t.folder ?? "", projectId: t.projectId ?? null, groupId: t.groupId ?? null };
+    if (t) return { folder: t.folder ?? "", name: "", projectId: t.projectId ?? null, groupId: t.groupId ?? null };
   } catch {
     /* storage unavailable or garbled: start empty */
   }
-  return { folder: "", projectId: null, groupId: null };
+  return { folder: "", name: "", projectId: null, groupId: null };
 }
-function saveNewTarget(t: NewSessionTarget) {
+function saveNewTarget({ name: _name, ...t }: NewSessionTarget) {
   try {
     localStorage.setItem(NEW_TARGET_KEY, JSON.stringify(t));
   } catch {

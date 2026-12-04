@@ -14,7 +14,7 @@
     "noEmit": true,
     "types": ["vite/client", "node"],
     "baseUrl": ".",
-    "paths": { "@/*": ["src/*"], "@web/*": ["../web/src/*"] }
+    "paths": { "@/*": ["src/*"], "@web/*": ["../web/src/*"], "lucide-react": ["node_modules/lucide-react"] }
   },
   "include": ["src", "vite.config.ts"]
 }

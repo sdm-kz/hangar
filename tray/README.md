@@ -111,11 +111,13 @@ session in Hangar, to be sent from there or by its auto-send. Needs a Hangar tha
 `POST /api/sessions/{id}/postponed/items`; an older one says to update it.
 
 **New session** (the `+` over the session list) starts a session for the capture instead of sending
-it to a running one. Pick a project (optional), the folder (its project's folders and the recent ones
-are one click away; with a local server, Browse opens a folder picker) and a group of that project
+it to a running one. Give it a name (optional; left blank, it is named after its folder), pick a project
+(optional: the list is A–Z with each project's icon and colour, and typing narrows it by name or folder),
+the folder (its project's folders and the latest recent ones are one click away, and the Recent box
+searches all of them; with a local server, Browse opens a folder picker) and a group of that project
 (optional); the message becomes the session's first prompt, with the picture. A folder no project has
 yet is linked into the chosen project; one that is already another project's is refused. The form
-remembers what it was last set to.
+remembers what it was last set to, all but the name.
 
 - Tools: select `V`, area `M`, free-form area `Q`, arrow `A`, rectangle `R`, ellipse `E`, line `L`, pen
   `P`, highlighter `H`, text `T`, numbered step `N`, pixelate `B`, eraser `X`, crop `C`. These

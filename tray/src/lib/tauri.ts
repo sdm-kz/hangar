@@ -70,6 +70,8 @@ export interface ProjectChoice {
   id: string;
   name: string;
   color: string | null;
+  /** A name from the web UI's icon set; null (or an older server's missing one) draws the default. */
+  icon?: string | null;
   folders: string[];
   groups: { id: string; name: string }[];
 }
@@ -84,6 +86,8 @@ export interface NewSessionOptions {
 /** Where a new session runs and is filed. */
 export interface NewSessionTarget {
   folder: string;
+  /** What to call the session; blank leaves it to the server, which names it after the folder. */
+  name: string;
   projectId: string | null;
   groupId: string | null;
 }
@@ -179,6 +183,7 @@ export const api = {
     invoke<StartedSession>("start_session", packImages(pngs), {
       headers: {
         "x-folder": encodeURIComponent(target.folder.trim()),
+        "x-name": encodeURIComponent(target.name.trim()),
         "x-project-id": encodeURIComponent(target.projectId ?? ""),
         "x-group-id": encodeURIComponent(target.groupId ?? ""),
         "x-text": encodeURIComponent(text),

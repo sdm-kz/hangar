@@ -674,8 +674,8 @@ struct StartedSession {
     note: Option<String>,
 }
 
-/// Start a new session in `x-folder` (optionally `x-project-id`, `x-group-id`), told the message
-/// (`x-text`) and shown the PNGs in the request body (see [`split_images`]). The pictures go into the
+/// Start a new session in `x-folder` (optionally named `x-name`, and filed by `x-project-id`,
+/// `x-group-id`), told the message (`x-text`) and shown the PNGs in the request body (see [`split_images`]). The pictures go into the
 /// folder's uploads first and their paths into the first prompt, which is how a session that isn't
 /// running yet can be handed them: Claude reads an image it is given the path of.
 #[tauri::command]
@@ -686,6 +686,7 @@ async fn start_session(app: AppHandle, request: Request<'_>) -> Result<StartedSe
     let folder = folder.ok_or(ApiError::Failed("Choose a folder for the session".into()))?;
     let project = header_text(&request, "x-project-id").filter(|s| !s.is_empty());
     let group = header_text(&request, "x-group-id").filter(|s| !s.is_empty());
+    let name = header_text(&request, "x-name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
     let text = header_text(&request, "x-text").unwrap_or_default();
 
     let (client, server) = client(&app)?;
@@ -702,6 +703,7 @@ async fn start_session(app: AppHandle, request: Request<'_>) -> Result<StartedSe
     let created = client
         .create_session(&api::NewSession {
             folder: &folder,
+            name: name.as_deref(),
             project_id: project.as_deref(),
             group_id: group.as_deref(),
             prompt: &initial_prompt(&text, &images),
