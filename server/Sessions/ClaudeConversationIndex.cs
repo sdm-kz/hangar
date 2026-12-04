@@ -213,7 +213,7 @@ public static class ClaudeConversationIndex
         if (!d.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object) return null;
         if (!msg.TryGetProperty("content", out var content)) return null;
         string? text = null;
-        if (content.ValueKind == JsonValueKind.String) text = content.GetString();
+        if (content.ValueKind == JsonValueKind.String) text = JsonText.Get(content);
         else if (content.ValueKind == JsonValueKind.Array)
             foreach (var b in content.EnumerateArray())
                 if (b.ValueKind == JsonValueKind.Object && Str(b, "type") == "text") { text = Str(b, "text"); break; }
@@ -245,6 +245,6 @@ public static class ClaudeConversationIndex
 
     private static string? Str(JsonElement obj, string name) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString()
+            ? JsonText.Get(v)
             : null;
 }

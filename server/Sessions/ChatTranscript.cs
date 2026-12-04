@@ -318,7 +318,7 @@ public static class ChatTranscript
         var list = new List<ChatBlock>();
         if (content.ValueKind == JsonValueKind.String)
         {
-            list.Add(new ChatBlock("text", Text: content.GetString()));
+            list.Add(new ChatBlock("text", Text: JsonText.Get(content)));
             return list;
         }
         if (content.ValueKind != JsonValueKind.Array) return list;
@@ -532,7 +532,7 @@ public static class ChatTranscript
     private static string? ResultText(JsonElement b)
     {
         if (!b.TryGetProperty("content", out var c)) return null;
-        if (c.ValueKind == JsonValueKind.String) return c.GetString();
+        if (c.ValueKind == JsonValueKind.String) return JsonText.Get(c);
         if (c.ValueKind != JsonValueKind.Array) return null;
         var sb = new StringBuilder();
         foreach (var part in c.EnumerateArray())
@@ -627,7 +627,7 @@ public static class ChatTranscript
 
     private static string? Str(JsonElement obj, string name) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString()
+            ? JsonText.Get(v)
             : null;
 
     private static bool Bool(JsonElement obj, string name) =>
