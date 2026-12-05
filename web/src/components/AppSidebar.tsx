@@ -1,6 +1,6 @@
 import { useContext, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { filesUrl, startUrl } from "@/lib/urlState";
+import { filesUrl } from "@/lib/urlState";
 import { Button } from "@/components/ui/button";
 import { useSettings } from "@/lib/settings";
 import { FolderTree, LogOut, MessagesSquare, PanelLeftClose, Plus, Settings, SquareTerminal } from "lucide-react";
@@ -8,6 +8,7 @@ import { NotificationToggle } from "./NotificationToggle";
 import { SessionsProgressContext } from "./SessionsProgressMenu";
 import { ThemeToggle } from "./ThemeToggle";
 import { HooksWarning } from "./HooksWarning";
+import { StartLink } from "./StartLink";
 import { PasswordNotice } from "./PasswordNotice";
 import logo from "@/assets/hangar-logo.png";
 import { chord } from "@/lib/shortcuts";
@@ -65,21 +66,10 @@ export function AppSidebar({
     <div className="flex h-full flex-col bg-card">
       {/* App header sits above the tabs so the branding is always on top. */}
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        {/* A real link to the bare address, so a middle-click or Ctrl+click opens the message box in a
-            new tab; a plain click stays in this one and just leaves the session. */}
-        <a
-          href={startUrl()}
-          title="Start a new session"
-          className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          onClick={(e) => {
-            if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-            e.preventDefault();
-            onHome();
-          }}
-        >
+        <StartLink onHome={onHome} className="-mx-1 gap-2 px-1 py-0.5">
           <img src={logo} alt="" className="size-7 shrink-0 object-contain" />
           <span className="min-w-0 truncate font-semibold">Hangar</span>
-        </a>
+        </StartLink>
         {/* New session lives here rather than in the session list: it applies to both tabs, and the
             header has room the list header doesn't. */}
         <div className="ml-auto flex items-center gap-1">

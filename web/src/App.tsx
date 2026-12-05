@@ -62,6 +62,7 @@ import { MobileSessionsProgress, ShowSidebarButton } from "@/components/ShowSide
 import { SessionsProgressContext, SessionsProgressMenu } from "@/components/SessionsProgressMenu";
 import { combineShellMarks, shellMark, useShellsSeen, type ShellActivity, type ShellMark } from "@/lib/shellActivity";
 import { StartComposer } from "@/components/StartComposer";
+import { GoToStartContext } from "@/components/StartLink";
 
 type AuthStatus = "loading" | "authed" | "anon";
 
@@ -1814,6 +1815,7 @@ export function App() {
     // Feeds the Sessions tab's fraction and, with the sidebar collapsed, each view's "Show sidebar";
     // and opens Settings from the footer's gear, wherever the sidebar is drawn.
     <SessionsProgressContext.Provider value={sessionsProgress}>
+    <GoToStartContext.Provider value={goToStart}>
     <SettingsContext.Provider value={settingsOpener}>
       <div className="flex h-full overflow-hidden">
         {/* Covers the app while the server is replaced and restarted; reloads once the new build answers. */}
@@ -2249,6 +2251,7 @@ export function App() {
         )}
       </div>
     </SettingsContext.Provider>
+    </GoToStartContext.Provider>
     </SessionsProgressContext.Provider>
   );
 }
