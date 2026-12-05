@@ -333,6 +333,7 @@ export function StartComposer({
               value={text}
               placeholder={`Message Claude to start a session in ${placeLabel}`}
               aria-label="First message for a new session"
+              data-start-composer
               className="max-h-64 min-h-16 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-muted-foreground"
               onChange={(e) => {
                 setText(e.target.value);

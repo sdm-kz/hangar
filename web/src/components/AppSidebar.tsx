@@ -1,6 +1,6 @@
 import { useContext, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { filesUrl } from "@/lib/urlState";
+import { filesUrl, startUrl } from "@/lib/urlState";
 import { Button } from "@/components/ui/button";
 import { useSettings } from "@/lib/settings";
 import { FolderTree, LogOut, MessagesSquare, PanelLeftClose, Plus, Settings, SquareTerminal } from "lucide-react";
@@ -23,6 +23,7 @@ export function AppSidebar({
   tab,
   onTabChange,
   onNew,
+  onHome,
   onCollapse,
   onLogout,
   sessions,
@@ -35,6 +36,8 @@ export function AppSidebar({
   tab: SidebarTab;
   onTabChange: (tab: SidebarTab) => void;
   onNew: () => void;
+  /** The logo and title: leave the session for the message box that starts a new one. */
+  onHome: () => void;
   onCollapse?: () => void; // desktop only: hide the sidebar
   onLogout: () => void;
   sessions: ReactNode;
@@ -62,8 +65,21 @@ export function AppSidebar({
     <div className="flex h-full flex-col bg-card">
       {/* App header sits above the tabs so the branding is always on top. */}
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        <img src={logo} alt="" className="size-7 shrink-0 object-contain" />
-        <span className="min-w-0 truncate font-semibold">Hangar</span>
+        {/* A real link to the bare address, so a middle-click or Ctrl+click opens the message box in a
+            new tab; a plain click stays in this one and just leaves the session. */}
+        <a
+          href={startUrl()}
+          title="Start a new session"
+          className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          onClick={(e) => {
+            if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            onHome();
+          }}
+        >
+          <img src={logo} alt="" className="size-7 shrink-0 object-contain" />
+          <span className="min-w-0 truncate font-semibold">Hangar</span>
+        </a>
         {/* New session lives here rather than in the session list: it applies to both tabs, and the
             header has room the list header doesn't. */}
         <div className="ml-auto flex items-center gap-1">

@@ -57,7 +57,8 @@ screenshot is this session as a chat):
   renamed it by then. Attached files are saved in the folder's `.hangar/uploads` and their paths go into
   the message. The default folder is linked to a "Default folder" project made on its first use, so its
   sessions get a sidebar heading and groups like any project's. **More options** opens the New session
-  dialog with the message and folder filled in.
+  dialog with the message and folder filled in. The Hangar logo at the top of the sidebar comes back
+  to it from any session (a middle-click opens it in a new tab).
 - **Control from the Claude Code app** — launched sessions register for Remote Control and appear
   by name in the app's session list (computer icon + green dot), so you can carry on from there.
 - **Chat view** — the chat icon in Claude's tab (next to the terminal one), or **Ctrl+`** (Control+`

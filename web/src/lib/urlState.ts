@@ -82,6 +82,14 @@ export function filesUrl(): string {
 }
 
 /**
+ * The app's bare address: no session selected, so the main area is the message box that starts one
+ * (StartComposer). Where the header's logo links to.
+ */
+export function startUrl(): string {
+  return window.location.pathname;
+}
+
+/**
  * Deep-link URL for a session, used to open it in a new browser tab. Drops `tab` and `file`, which
  * belong to the previously-open session, and `open`, since the session — not a server file — takes
  * over the main area.

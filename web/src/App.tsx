@@ -1353,6 +1353,20 @@ export function App() {
     setSidebarOpen(false);
   }, []);
 
+  // The header's logo: no session selected, so the main area is the message box that starts one, with
+  // the keyboard in it. Already there, the box is still mounted and only needs the focus; otherwise it
+  // takes it as it mounts (not on a phone, where focus pops the keyboard up — see StartComposer).
+  const goToStart = useCallback(() => {
+    setActiveNode(null);
+    setActiveId(null);
+    clearMainArea();
+    setSidebarOpen(false);
+    requestAnimationFrame(() => {
+      if (window.matchMedia?.("(pointer: coarse)").matches) return;
+      document.querySelector<HTMLTextAreaElement>("[data-start-composer]")?.focus();
+    });
+  }, [clearMainArea]);
+
   // Selecting a session takes over the main area, so drop whatever was filling it.
   const selectSession = useCallback((id: string, node: string | null = null) => {
     setActiveNode(node);
@@ -1813,6 +1827,7 @@ export function App() {
             tab={sidebarTab}
             onTabChange={setSidebarTab}
             onNew={() => openNew()}
+            onHome={goToStart}
             onCollapse={toggleCollapsed}
             onLogout={onLogout}
             update={<UpdateButton status={update} onApplying={setInstalling} />}
@@ -1888,6 +1903,7 @@ export function App() {
                     openNew();
                     setSidebarOpen(false);
                   }}
+                  onHome={goToStart}
                   onLogout={onLogout}
                   update={<UpdateButton status={update} onApplying={setInstalling} />}
                   sessionsProgress={<SessionsProgressMenu triggerClassName="px-1 py-0.5" />}
