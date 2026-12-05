@@ -2087,14 +2087,15 @@ export function App() {
             ) : (
               <EmptyState
                 node={activeNode}
-                projects={projectsOf(activeNode)}
-                onStarted={(s, chat) => {
+                nodes={launchNodes}
+                projectsOf={projectsOf}
+                onStarted={(s, chat, node) => {
                   // Before it is shown, so it opens on the view picked there (as the New session dialog does).
-                  setChatView(sessionKey(activeNode, s.id), chat);
-                  onCreated(s, activeNode);
+                  setChatView(sessionKey(node, s.id), chat);
+                  onCreated(s, node);
                 }}
-                onMoreOptions={(preset) => {
-                  openNew(preset, activeNode);
+                onMoreOptions={(preset, node) => {
+                  openNew(preset, node);
                   setNewDefaultContinue(false); // a first message, not a conversation to pick back up
                 }}
                 onOpenSidebar={() => setSidebarOpen(true)}
@@ -2355,7 +2356,8 @@ function NodeUnavailable({
 
 function EmptyState({
   node,
-  projects,
+  nodes,
+  projectsOf,
   onStarted,
   onMoreOptions,
   onOpenSidebar,
@@ -2363,15 +2365,21 @@ function EmptyState({
   onToggleCollapsed,
   update,
 }: {
+  /** The machine a session starts on until another is picked: this one. */
   node: string | null;
-  projects: Project[];
-  onStarted: (s: SessionInfo, chat: boolean) => void;
-  onMoreOptions: (preset: RecentSession) => void;
+  /** The machines to pick from, this one first. */
+  nodes: LaunchNode[];
+  projectsOf: (node: string | null) => Project[];
+  onStarted: (s: SessionInfo, chat: boolean, node: string | null) => void;
+  onMoreOptions: (preset: RecentSession, node: string | null) => void;
   onOpenSidebar: () => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   update?: ReactNode; // "Update available" button; renders nothing unless a build is staged
 }) {
+  const [picked, setPicked] = useState(node);
+  // A machine forgotten since it was picked (unpaired): back to this one rather than nowhere.
+  const target = picked !== null && !nodes.some((n) => n.id === picked) ? null : picked;
   return (
     <div className={cn("flex h-full flex-col")}>
       <header className={cn("flex items-center gap-2 border-b px-3 py-2.5", !collapsed && "md:hidden")}>
@@ -2386,8 +2394,15 @@ function EmptyState({
         {update}
       </header>
       {/* No session selected: the main area is a message box that starts one. */}
-      <NodeProvider node={node}>
-        <StartComposer node={node} projects={projects} onCreated={onStarted} onMoreOptions={onMoreOptions} />
+      <NodeProvider node={target}>
+        <StartComposer
+          node={target}
+          nodes={nodes}
+          onNodeChange={setPicked}
+          projects={projectsOf(target)}
+          onCreated={(s, chat) => onStarted(s, chat, target)}
+          onMoreOptions={(preset) => onMoreOptions(preset, target)}
+        />
       </NodeProvider>
     </div>
   );

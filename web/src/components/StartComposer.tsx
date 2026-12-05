@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import logo from "@/assets/hangar-logo.png";
 import { DropCue } from "./DropCue";
+import { NodePicker, type LaunchNode } from "./NodePicker";
 import { FolderPicker } from "./FolderPicker";
 import { ProjectGlyph } from "./ProjectGlyph";
 import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
@@ -84,12 +85,18 @@ const quoted = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
  */
 export function StartComposer({
   node,
+  nodes,
+  onNodeChange,
   projects,
   onCreated,
   onMoreOptions,
 }: {
-  /** The node the session is started on: the one being looked at. */
+  /** The machine the session is started on, picked here; this one until another is. */
   node: string | null;
+  /** The machines to pick from, this one first: the picker shows only when there is more than one. */
+  nodes: LaunchNode[];
+  onNodeChange: (node: string | null) => void;
+  /** The picked machine's projects. */
   projects: Project[];
   onCreated: (s: SessionInfo, chat: boolean) => void;
   /** Open the full New session dialog with this filled in. */
@@ -181,8 +188,11 @@ export function StartComposer({
   }, []);
   const drop = useFileDrop(addFiles);
 
+  // The picked machine has gone away (or has no claude) since it was picked: nothing to start there.
+  const machine = nodes.find((n) => n.id === node);
+  const away = machine?.unavailable ?? null;
   const hasContent = !!text.trim() || files.length > 0;
-  const canSend = hasContent && !sending && (isDefault ? !!defaults || !!customDir : !!folder);
+  const canSend = hasContent && !sending && !away && (isDefault ? !!defaults || !!customDir : !!folder);
 
   async function send() {
     if (!canSend) {
@@ -279,7 +289,7 @@ export function StartComposer({
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
-      <div className="flex w-full max-w-2xl flex-col gap-4">
+      <div className="flex w-full max-w-3xl flex-col gap-4">
         <div className="flex flex-col items-center gap-2 text-center">
           <img src={logo} alt="" className="size-12 object-contain" />
           <h2 className="text-lg font-semibold">What should Claude work on?</h2>
@@ -292,9 +302,14 @@ export function StartComposer({
           {drop.over && <DropCue className="-inset-1 rounded-xl" />}
           <SlashSuggestions slash={slash} />
           {error && <p className="text-xs text-destructive">{error}</p>}
-          {!error && noDefaults && isDefault && !customDir && (
+          {!error && away && (
             <p className="text-xs text-muted-foreground">
-              This machine’s Hangar has no default folder yet (it needs an update). Pick a project, another
+              {machine?.name}: {away}. Pick another machine.
+            </p>
+          )}
+          {!error && !away && noDefaults && isDefault && !customDir && (
+            <p className="text-xs text-muted-foreground">
+              {node === null ? "This machine" : machine?.name ?? "That machine"}’s Hangar has no default folder yet (it needs an update). Pick a project, another
               folder, or More options.
             </p>
           )}
@@ -383,6 +398,18 @@ export function StartComposer({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <NodePicker
+              nodes={nodes}
+              value={node}
+              onChange={(id) => {
+                onNodeChange(id);
+                setError(null);
+                setPickerOpen(false);
+                setFolderOpen(false);
+              }}
+              disabled={sending}
+              compact
+            />
             <div ref={pickerRef} className="relative">
               <button
                 type="button"

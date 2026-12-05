@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { File as FileIcon, Folder, Loader2, MessagesSquare, TerminalSquare } from "lucide-react";
 import type { FileEntry, SessionInfo, SlashCommand } from "@/types";
-import { useApi } from "@/lib/node";
+import { useApi, useNodeId } from "@/lib/node";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { commandRanges, insertCommand, rankCommands, SLASH_WORD, slashToken, startsWithQuery, type SlashRange } from "@/lib/slash";
@@ -101,7 +101,9 @@ export function useSlashInput(
   // Where the commands and files come from: a session's, or a folder's before any session runs there.
   const sessionId = typeof target === "string" ? target : null;
   const folder = typeof target === "string" ? null : target.folder;
-  const key = sessionId ?? `folder\n${folder ?? ""}`;
+  // A folder by its machine too: the same path on another one is another folder.
+  const nodeId = useNodeId();
+  const key = sessionId ?? `folder\n${nodeId ?? ""}\n${folder ?? ""}`;
   const source = useMemo(
     () =>
       sessionId !== null

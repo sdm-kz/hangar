@@ -35,6 +35,7 @@ export function NodePicker({
   onChange,
   label = "Machine",
   disabled = false,
+  compact = false,
 }: {
   nodes: LaunchNode[];
   value: string | null;
@@ -42,6 +43,8 @@ export function NodePicker({
   label?: string;
   /** While what was picked is in use (a launch on its way): nothing to switch to. */
   disabled?: boolean;
+  /** A small chip with no label beside it, sized to the machine's name, for a row of other chips. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -131,7 +134,7 @@ export function NodePicker({
 
   return (
     <div className="flex items-center gap-2">
-      <span id={`${id}-label`} className="text-xs text-muted-foreground">
+      <span id={`${id}-label`} className={cn("text-xs text-muted-foreground", compact && "sr-only")}>
         {label}
       </span>
       <div ref={boxRef} className="relative min-w-0">
@@ -149,7 +152,8 @@ export function NodePicker({
           onClick={() => !disabled && setOpen((o) => !o)}
           onKeyDown={onKeyDown}
           className={cn(
-            "flex h-8 w-56 max-w-full items-center gap-1.5 rounded-md field-edge bg-background px-2 text-left text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "flex max-w-full items-center gap-1.5 rounded-md text-left text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            compact ? "h-7 w-auto max-w-[12rem] border px-2" : "h-8 w-56 field-edge bg-background px-2",
             disabled ? "cursor-not-allowed opacity-60" : "hover:bg-accent"
           )}
         >
@@ -160,7 +164,7 @@ export function NodePicker({
               className="size-3.5 shrink-0"
               style={currentTint ? { color: currentTint } : undefined}
             />
-            <span className={cn("min-w-0 flex-1 truncate", current ? "font-medium" : "text-muted-foreground")}>
+            <span className={cn("min-w-0 flex-1 truncate", current ? !compact && "font-medium" : "text-muted-foreground")}>
               {current?.name ?? "Pick a machine"}
             </span>
           </span>
