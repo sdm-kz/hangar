@@ -23,6 +23,11 @@ const MENTION_DEBOUNCE_MS = 120;
 // How long the list of sessions is trusted before a new "#" reads it again: they come and go.
 const SESSIONS_TTL_MS = 5_000;
 
+/** A folder no session runs in yet, for a message box that will start one there: null when there is none. */
+export interface SlashFolder {
+  folder: string | null;
+}
+
 export interface SlashInput {
   commands: SlashCommand[] | null;
   matches: SlashCommand[];
@@ -81,15 +86,39 @@ export interface SlashInput {
  *
  * And session suggestions, for a "#": the other sessions running on the same node, by name — the name
  * Claude reaches one by with its SendMessage tool (see lib/sessionMention.ts).
+ *
+ * `target` is the session the box writes to, or — for a box that starts one, the empty main area's — the
+ * folder it will start in ({@link SlashFolder}): its commands and files then stand in for the session's.
  */
 export function useSlashInput(
-  sessionId: string,
+  target: string | SlashFolder,
   text: string,
   setText: (text: string) => void,
   areaRef: RefObject<HTMLTextAreaElement | null>
 ): SlashInput {
   const api = useApi();
   const id = useId();
+  // Where the commands and files come from: a session's, or a folder's before any session runs there.
+  const sessionId = typeof target === "string" ? target : null;
+  const folder = typeof target === "string" ? null : target.folder;
+  const key = sessionId ?? `folder\n${folder ?? ""}`;
+  const source = useMemo(
+    () =>
+      sessionId !== null
+        ? {
+            commands: () => api.getSessionCommands(sessionId),
+            list: (dir: string) => api.listSessionFiles(sessionId, dir || undefined),
+            search: (q: string) => api.searchSessionFiles(sessionId, q),
+          }
+        : {
+            commands: () => api.getFolderCommands(folder),
+            // No folder (one not made yet): nothing to suggest, and typing goes on.
+            list: (dir: string) =>
+              folder ? api.listFolderFiles(folder, dir || undefined) : Promise.reject(new Error("no folder")),
+            search: (q: string) => (folder ? api.searchFolderFiles(folder, q) : Promise.reject(new Error("no folder"))),
+          },
+    [api, sessionId, folder]
+  );
   const [commands, setCommands] = useState<SlashCommand[] | null>(null);
   const [caret, setCaret] = useState(text.length);
   const [active, setActive] = useState(0);
@@ -110,13 +139,18 @@ export function useSlashInput(
   // brought back, a message opened for editing — which nothing typed asked for.
   const wanted = query !== null || SLASH_WORD.test(text);
 
+  // Another folder has commands of its own: the list is read again for it, not trusted from the last one.
+  useEffect(() => {
+    fetchedAt.current = 0;
+  }, [key]);
+
   useEffect(() => {
     if (!wanted || Date.now() - fetchedAt.current < COMMANDS_TTL_MS) return;
     fetchedAt.current = Date.now();
     let stale = false;
     let settled = false;
-    api
-      .getSessionCommands(sessionId)
+    source
+      .commands()
       .then((list) => {
         if (!stale) setCommands(list);
       })
@@ -133,7 +167,7 @@ export function useSlashInput(
       // than waiting out the TTL on a list that never arrived.
       if (!settled) fetchedAt.current = 0;
     };
-  }, [wanted, api, sessionId]);
+  }, [wanted, source]);
 
   const matches = useMemo(() => (query === null || !commands ? [] : rankCommands(commands, query)), [commands, query]);
 
@@ -151,13 +185,13 @@ export function useSlashInput(
     const look = mentionLookup(mentionQuery);
     const done = (entries: FileEntry[]) => setFound({ query: mentionQuery, entries });
     const fresh = (dir: string) => {
-      const hit = listed.current.get(`${sessionId}\n${dir}`);
+      const hit = listed.current.get(`${key}\n${dir}`);
       return hit && Date.now() - hit.at < COMMANDS_TTL_MS ? hit.entries : null;
     };
     const list = (dir: string) =>
       fresh(dir) ??
-      api.listSessionFiles(sessionId, dir || undefined).then((l) => {
-        listed.current.set(`${sessionId}\n${dir}`, { at: Date.now(), entries: l.entries });
+      source.list(dir).then((l) => {
+        listed.current.set(`${key}\n${dir}`, { at: Date.now(), entries: l.entries });
         return l.entries;
       });
     if (look.kind === "list") {
@@ -175,13 +209,13 @@ export function useSlashInput(
               (entries) => rankFiles(entries, look.name),
               // Not a folder of the session's own (src/x when it is web/src/x): the path is looked for
               // anywhere under it instead, as a pasted one is in the Files tab.
-              () => api.searchSessionFiles(sessionId, mentionQuery).then((l) => rankFiles(l.entries, look.name))
+              () => source.search(mentionQuery).then((l) => rankFiles(l.entries, look.name))
             )
           : // A bare name: the files called that anywhere under the folder, and what is at its top too — the
             // search finds files only, and "@we" is as likely to be after web/ as after WebView.tsx.
             Promise.all([
               Promise.resolve(list("")).catch(() => [] as FileEntry[]),
-              api.searchSessionFiles(sessionId, look.name).then((l) => l.entries),
+              source.search(look.name).then((l) => l.entries),
             ]).then(([top, deep]) => {
               const seen = new Set(top.map((e) => e.path));
               return rankFiles([...top, ...deep.filter((e) => !seen.has(e.path))], look.name);
@@ -196,7 +230,7 @@ export function useSlashInput(
       stale = true;
       clearTimeout(timer);
     };
-  }, [mentionQuery, api, sessionId]);
+  }, [mentionQuery, source, key]);
   // The sessions a "#" can name, read from the node when one is typed (or one is in the text already, to
   // be marked), and again when a new one is begun once the last read is a few seconds old.
   const [others, setOthers] = useState<SessionInfo[] | null>(null);
@@ -211,7 +245,7 @@ export function useSlashInput(
     api
       .listSessions()
       .then((list) => {
-        if (!stale) setOthers(mentionableSessions(list, sessionId));
+        if (!stale) setOthers(mentionableSessions(list, sessionId ?? ""));
       })
       .catch(() => {
         // A node that dropped: no suggestions, and typing goes on.

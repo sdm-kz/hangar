@@ -54,7 +54,7 @@ screenshot is this session as a chat):
   subfolder per session named from the date and the message). Sending starts the session there with the
   message as its first prompt, opens it on the chat or the terminal as picked, and names it: the
   message's first words at once, then a few words Claude (`Sessions:NamingModel`) picks, unless you have
-  renamed it by then. Attached files are saved in the folder's `.hangar/uploads` and their paths go into
+  renamed it by then. `/`, `@` and `#` suggest commands, files and sessions as a session's message box does (no files while the default folder gives each session a new subfolder: it isn't made yet). Attached files are saved in the folder's `.hangar/uploads` and their paths go into
   the message. The default folder is linked to a "Default folder" project made on its first use, so its
   sessions get a sidebar heading and groups like any project's. **More options** opens the New session
   dialog with the message and folder filled in. The Hangar logo at the top of the sidebar comes back

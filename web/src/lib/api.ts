@@ -841,6 +841,10 @@ function createApi(base: string) {
     getSessionCommands(id: string): Promise<SlashCommand[]> {
       return request(`/api/sessions/${id}/commands`);
     },
+    /** The commands Claude would take in a folder no session runs in yet; with none, the user's own and Claude's. */
+    getFolderCommands(folder: string | null): Promise<SlashCommand[]> {
+      return request(folder ? `/api/commands?folder=${encodeURIComponent(folder)}` : "/api/commands");
+    },
 
     // ---- In-app update (a build staged by scripts\stage-update.ps1) ----
     // Normally the status arrives on the /hub/events snapshot; this is the first read and the fallback
@@ -1128,6 +1132,15 @@ function createApi(base: string) {
         method: "POST",
         body: JSON.stringify({ path, dir }),
       });
+    },
+    /** A folder's files as a session's are listed (paths relative to it), for an "@" before any session runs there. */
+    listFolderFiles(folder: string, path?: string): Promise<FileListing> {
+      const q = new URLSearchParams({ folder });
+      if (path) q.set("path", path);
+      return request(`/api/folder/fs/list?${q}`);
+    },
+    searchFolderFiles(folder: string, q: string): Promise<FileListing> {
+      return request(`/api/folder/fs/search?${new URLSearchParams({ folder, q })}`);
     },
     searchSessionFiles(id: string, q: string, dir?: string): Promise<FileListing> {
       const d = dir ? `&dir=${encodeURIComponent(dir)}` : "";

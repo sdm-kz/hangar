@@ -28,6 +28,7 @@ import logo from "@/assets/hangar-logo.png";
 import { DropCue } from "./DropCue";
 import { FolderPicker } from "./FolderPicker";
 import { ProjectGlyph } from "./ProjectGlyph";
+import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
 
 /**
  * Where a session started from here runs: a project (and, optionally, one of its groups), or the default
@@ -164,6 +165,15 @@ export function StartComposer({
   const isDefault = effective.projectId === null;
   const folders = project?.folders ?? [];
   const folder = customDir ?? (isDefault ? null : folders[Math.min(folderIdx, folders.length - 1)] ?? null);
+  // What "/", "@" and "#" suggest from, as a session's message box does: the commands Claude takes in the
+  // folder the session will run in, and its files. The default folder's own, unless each session gets a
+  // new subfolder there, which isn't made yet: then no files, and the commands that apply anywhere.
+  const slash = useSlashInput(
+    { folder: customDir ?? (isDefault ? (defaults && !defaults.subfolders ? defaults.effective : null) : folder) },
+    text,
+    setText,
+    areaRef
+  );
   const placeLabel = (isDefault ? "Default folder" : project!.name) + (group ? ` › ${group.name}` : "");
 
   const addFiles = useCallback((list: File[]) => {
@@ -280,6 +290,7 @@ export function StartComposer({
 
         <div className="relative flex flex-col gap-1.5" {...drop.dropProps}>
           {drop.over && <DropCue className="-inset-1 rounded-xl" />}
+          <SlashSuggestions slash={slash} />
           {error && <p className="text-xs text-destructive">{error}</p>}
           {!error && noDefaults && isDefault && !customDir && (
             <p className="text-xs text-muted-foreground">
@@ -326,7 +337,9 @@ export function StartComposer({
                 e.target.value = "";
               }}
             />
-            <textarea
+            <SlashTextarea
+              slash={slash}
+              wrapperClassName="min-w-0 flex-1"
               ref={areaRef}
               rows={3}
               autoFocus={!coarse}
@@ -334,9 +347,11 @@ export function StartComposer({
               placeholder={`Message Claude to start a session in ${placeLabel}`}
               aria-label="First message for a new session"
               data-start-composer
-              className="max-h-64 min-h-16 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-muted-foreground"
+              {...slash.inputProps}
+              className="max-h-64 min-h-16 resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 shadow-none focus-visible:ring-0"
               onChange={(e) => {
                 setText(e.target.value);
+                slash.track(e.target);
                 if (error) setError(null);
               }}
               onPaste={(e) => {
@@ -347,6 +362,7 @@ export function StartComposer({
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
+                if (slash.onKeyDown(e)) return;
                 // On a phone Enter is a new line and the button sends, as in a session's chat.
                 if (e.key === "Enter" && !e.shiftKey && !coarse) {
                   e.preventDefault();
@@ -511,7 +527,9 @@ export function StartComposer({
           </div>
         )}
         {!coarse && (
-          <p className="text-center text-xs text-muted-foreground">Enter starts the session · Shift+Enter for a new line</p>
+          <p className="text-center text-xs text-muted-foreground">
+            Enter starts the session · Shift+Enter for a new line · / for commands, @ for files, # for sessions
+          </p>
         )}
       </div>
     </div>

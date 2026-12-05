@@ -1388,6 +1388,21 @@ internal static class Program
                 ? folder
                 : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))));
 
+        // A folder's files as a session's are listed and searched (paths relative to the folder), for the "@"
+        // in a message box that has a folder and no session yet: the one in the empty main area. A folder that
+        // isn't there yet answers nothing. Reading any folder is what /api/fs/list already does; this only
+        // gives it the shape the "@" suggestions take.
+        app.MapGet("/api/folder/fs/list", (string folder, string? path) =>
+        {
+            if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder)) return Results.NotFound();
+            var listing = SessionFileBrowser.List(folder, path);
+            return listing is null ? Results.NotFound() : Results.Ok(listing);
+        });
+        app.MapGet("/api/folder/fs/search", (string folder, string q) =>
+            !Path.IsPathFullyQualified(folder) || !Directory.Exists(folder)
+                ? Results.NotFound()
+                : Results.Ok(new { entries = SessionFileBrowser.Search(folder, q) }));
+
         // Hangar's own /hgr-* commands, each with what is on disk for it, for Settings → Commands.
         app.MapGet("/api/claude-commands", (IConfiguration config) => Results.Ok(new
         {
