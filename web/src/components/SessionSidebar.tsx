@@ -187,15 +187,16 @@ function saveGrouped(v: boolean) {
 
 // Session-state filter: "active" shows only running sessions, "activity" only the ones carrying an
 // activity mark (working, waiting, failed, finished-but-unseen…), "all" shows everything
-// (exited/closed too). Per-browser preference, remembered across refreshes like the grouped toggle.
+// (exited/closed too). Running is the default. Per-browser preference, remembered across refreshes
+// like the grouped toggle.
 type SessionFilter = "active" | "activity" | "all";
 const FILTER_KEY = "hangar.sessionsFilter";
 function loadFilter(): SessionFilter {
   try {
     const v = localStorage.getItem(FILTER_KEY);
-    return v === "active" || v === "activity" ? v : "all";
+    return v === "all" || v === "activity" ? v : "active";
   } catch {
-    return "all";
+    return "active";
   }
 }
 function saveFilter(v: SessionFilter) {
@@ -2465,14 +2466,10 @@ export function SessionSidebar({
       return !v;
     });
 
-  // The two filter buttons are one setting: turning one on switches the other off, and clicking the
-  // one that is on goes back to everything.
-  const toggleFilter = (mode: Exclude<SessionFilter, "all">) =>
-    setFilter((v) => {
-      const next = v === mode ? "all" : mode;
-      saveFilter(next);
-      return next;
-    });
+  const chooseFilter = (mode: SessionFilter) => {
+    saveFilter(mode);
+    setFilter(mode);
+  };
 
   // A single session row. Sessions are ordered newest-first (by creation time); `showPath` is
   // dropped in grouped mode where the folder is already in the header. `depth` nests forks under the
@@ -3085,27 +3082,31 @@ export function SessionSidebar({
       onClick: onSearch,
     });
   if (tab === "sessions" && allCount > 0) {
-    tools.push({
-      id: "activity",
-      label: "Only sessions with activity",
-      title:
-        filter === "activity"
-          ? `Showing ${activityCount} session${activityCount === 1 ? "" : "s"} with activity — click to show all`
-          : "Show only sessions with activity (working, waiting, finished…)",
-      icon: <ActivityIcon className={cn("size-3.5", filter === "activity" && "text-emerald-500")} />,
-      onClick: () => toggleFilter("activity"),
-      pressed: filter === "activity",
+    // One button for the three ways to filter the list; it wears the chosen one's icon, coloured
+    // while the list is narrowed.
+    const narrowed = filter !== "all";
+    const FilterIcon = filter === "activity" ? ActivityIcon : Filter;
+    const option = (mode: SessionFilter, label: string): ToolAction => ({
+      id: `filter-${mode}`,
+      label,
+      onClick: () => chooseFilter(mode),
+      pressed: filter === mode,
     });
     tools.push({
-      id: "running",
-      label: "Only running sessions",
+      id: "filter",
+      label: "Show sessions",
       title:
         filter === "active"
-          ? `Showing ${activeCount} running session${activeCount === 1 ? "" : "s"} — click to show all`
-          : "Show running sessions only",
-      icon: <Filter className={cn("size-3.5", filter === "active" && "text-emerald-500")} />,
-      onClick: () => toggleFilter("active"),
-      pressed: filter === "active",
+          ? `Showing ${activeCount} running session${activeCount === 1 ? "" : "s"} — click to change`
+          : filter === "activity"
+            ? `Showing ${activityCount} session${activityCount === 1 ? "" : "s"} with activity — click to change`
+            : `Showing all ${allCount} session${allCount === 1 ? "" : "s"} — click to change`,
+      icon: <FilterIcon className={cn("size-3.5", narrowed && "text-emerald-500")} />,
+      menu: [
+        option("all", "All sessions"),
+        option("active", "Only running"),
+        option("activity", "Only with activity"),
+      ],
     });
   }
   if ((tab === "sessions" && allCount > 0) || (tab === "recent" && recents.length > 0))
@@ -3366,20 +3367,31 @@ export function SessionSidebar({
         <TabButton active={tab === "recent"} onClick={() => setTab("recent")} count={recents.length}>
           Recent
         </TabButton>
-        {inlineTools.map((a) => (
-          <Button
-            key={a.id}
-            variant="ghost"
-            size="icon"
-            className="size-6 shrink-0 text-muted-foreground"
-            title={a.title ?? a.label}
-            aria-label={a.label}
-            aria-pressed={a.pressed}
-            onClick={a.onClick}
-          >
-            {a.icon}
-          </Button>
-        ))}
+        {inlineTools.map((a) =>
+          a.menu ? (
+            <ToolbarMore
+              key={a.id}
+              actions={a.menu}
+              icon={a.icon}
+              label={a.label}
+              title={a.title}
+              buttonClassName="size-6 text-muted-foreground"
+            />
+          ) : (
+            <Button
+              key={a.id}
+              variant="ghost"
+              size="icon"
+              className="size-6 shrink-0 text-muted-foreground"
+              title={a.title ?? a.label}
+              aria-label={a.label}
+              aria-pressed={a.pressed}
+              onClick={a.onClick}
+            >
+              {a.icon}
+            </Button>
+          )
+        )}
         {overflowTools.length > 0 && (
           <ToolbarMore actions={overflowTools} buttonClassName="size-6 text-muted-foreground" />
         )}

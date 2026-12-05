@@ -19,6 +19,9 @@ export interface ToolAction {
   newTab?: boolean;
   disabled?: boolean;
   pressed?: boolean; // a toggle that is on (select mode, the address field, a filter, a chosen view)
+  // A choice of several (a filter's modes): the button opens these as a menu, and the "more" menu
+  // lists them under this action's label. Each says whether it is the chosen one with `pressed`.
+  menu?: ToolAction[];
 }
 
 /** What the arrow keys step through: every entry that can be used. */
@@ -26,18 +29,25 @@ const ENABLED_ENTRY = "button:not(:disabled), a:not([aria-disabled=true])";
 
 /**
  * The toolbar's "more" button: the actions there was no room for, as a menu of icon-and-label rows.
- * A toggle that is on says so with a highlighted row, as its button would with its colour.
+ * A toggle that is on says so with a highlighted row, as its button would with its colour. Given an
+ * `icon` and `label` it is instead the button of one action with a `menu`, opening that choice.
  */
 export function ToolbarMore({
   actions,
   buttonRef,
   buttonClassName = "size-7",
   variant = "ghost",
+  icon,
+  label = "More actions",
+  title,
 }: {
   actions: ToolAction[];
   buttonRef?: React.Ref<HTMLButtonElement>;
   buttonClassName?: string; // sized to match the toolbar's other buttons
   variant?: "ghost" | "outline"; // ...and dressed like them
+  icon?: ReactNode; // the button's face, instead of the ellipsis
+  label?: string; // the button's and the menu's accessible name
+  title?: string; // a longer tooltip than the label
 }) {
   const [open, setOpen] = useState(false);
   const ref = useDismissable(open, useCallback(() => setOpen(false), []));
@@ -76,6 +86,65 @@ export function ToolbarMore({
     items[next].focus();
   };
 
+  // One row: a link or a button, as a plain entry or one that is on or off. A choice's options are
+  // radio entries, since only one of them can be on.
+  const entry = (a: ToolAction, choice = false) => {
+    // A toggle or a chosen option is a checkbox entry, and says whether it is on.
+    const role = a.pressed === undefined ? "menuitem" : choice ? "menuitemradio" : "menuitemcheckbox";
+    const className = cn(
+      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50",
+      a.pressed && "bg-accent/60",
+      a.disabled && "pointer-events-none opacity-50"
+    );
+    const body = (
+      <>
+        <span className="flex w-4 shrink-0 justify-center text-muted-foreground">
+          {a.icon ?? (a.pressed ? <Check className="size-4" /> : null)}
+        </span>
+        <span className="min-w-0 truncate">{a.label}</span>
+      </>
+    );
+    if (a.href !== undefined)
+      return (
+        <a
+          key={a.id}
+          role={role}
+          aria-checked={a.pressed}
+          aria-disabled={a.disabled || undefined}
+          href={typeof a.href === "function" ? a.href() : a.href}
+          download={a.download}
+          target={a.newTab ? "_blank" : undefined}
+          rel={a.newTab ? "noreferrer" : undefined}
+          onClick={(e) => {
+            if (typeof a.href === "function") e.currentTarget.href = a.href();
+            a.onClick?.();
+            // Closed on the next tick, not now: closing removes this link from the page, and
+            // a link no longer in the page may not be followed (Firefox drops the download).
+            setTimeout(() => setOpen(false), 0);
+          }}
+          className={className}
+        >
+          {body}
+        </a>
+      );
+    return (
+      <button
+        key={a.id}
+        type="button"
+        role={role}
+        aria-checked={a.pressed}
+        disabled={a.disabled}
+        onClick={() => {
+          setOpen(false);
+          a.onClick?.();
+        }}
+        className={className}
+      >
+        {body}
+      </button>
+    );
+  };
+
   return (
     <div ref={ref} className="relative shrink-0">
       <Button
@@ -83,79 +152,41 @@ export function ToolbarMore({
         variant={variant}
         size="icon"
         className={cn(buttonClassName, open && "text-foreground")}
-        title="More actions"
-        aria-label="More actions"
+        title={title ?? label}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        <Ellipsis className="size-4" />
+        {icon ?? <Ellipsis className="size-4" />}
       </Button>
       {open && (
         <div
           ref={menuRef}
           role="menu"
-          aria-label="More actions"
+          aria-label={label}
           onKeyDown={onKeyDown}
           style={shift ? { transform: `translateX(${shift}px)` } : undefined}
           className="absolute right-0 top-full z-50 mt-1 w-60 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-md popover-edge bg-popover py-1 text-popover-foreground shadow-md"
         >
-          {actions.map((a) => {
-            // A toggle or a chosen option is a checkbox entry, and says whether it is on.
-            const role = a.pressed === undefined ? "menuitem" : "menuitemcheckbox";
-            const className = cn(
-              "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50",
-              a.pressed && "bg-accent/60",
-              a.disabled && "pointer-events-none opacity-50"
-            );
-            const body = (
-              <>
-                <span className="flex w-4 shrink-0 justify-center text-muted-foreground">
-                  {a.icon ?? (a.pressed ? <Check className="size-4" /> : null)}
-                </span>
-                <span className="min-w-0 truncate">{a.label}</span>
-              </>
-            );
-            if (a.href !== undefined)
-              return (
-                <a
-                  key={a.id}
-                  role={role}
-                  aria-checked={a.pressed}
-                  aria-disabled={a.disabled || undefined}
-                  href={typeof a.href === "function" ? a.href() : a.href}
-                  download={a.download}
-                  target={a.newTab ? "_blank" : undefined}
-                  rel={a.newTab ? "noreferrer" : undefined}
-                  onClick={(e) => {
-                    if (typeof a.href === "function") e.currentTarget.href = a.href();
-                    a.onClick?.();
-                    // Closed on the next tick, not now: closing removes this link from the page, and
-                    // a link no longer in the page may not be followed (Firefox drops the download).
-                    setTimeout(() => setOpen(false), 0);
-                  }}
-                  className={className}
-                >
-                  {body}
-                </a>
-              );
-            return (
-              <button
+          {actions.map((a) =>
+            // A choice that was a button of its own is its options here, set apart under its name.
+            a.menu ? (
+              <div
                 key={a.id}
-                type="button"
-                role={role}
-                aria-checked={a.pressed}
-                disabled={a.disabled}
-                onClick={() => {
-                  setOpen(false);
-                  a.onClick?.();
-                }}
-                className={className}
+                role="group"
+                aria-label={a.label}
+                className="my-1 border-y py-1 first:mt-0 first:border-t-0 first:pt-0 last:mb-0 last:border-b-0 last:pb-0"
               >
-                {body}
-              </button>
-            );
-          })}
+                <div role="presentation" className="px-3 py-1 text-xs font-medium text-muted-foreground">
+                  {a.label}
+                </div>
+                {a.menu.map((o) => entry(o, true))}
+              </div>
+            ) : (
+              entry(a, icon !== undefined)
+            )
+          )}
         </div>
       )}
     </div>
