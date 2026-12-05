@@ -298,6 +298,33 @@
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
+/*
+ * iOS 26 softens the top edge of a Home Screen app with a blur that runs from under the status bar
+ * into the page, smearing the header's title. WebKit leaves it out when a fixed element with a
+ * solid background sits on the top edge: it extends that element's colour into the bar instead.
+ * The app has no fixed header, so this strip is one: the status-bar inset plus a few pixels of the
+ * header's own top padding, in the same colour, so nothing shows. It reaches past the inset because
+ * WebKit looks for the fixed element just below it. iOS standalone only, and no clicks.
+ */
+.ios-top-edge {
+  display: none;
+}
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .ios-top-edge {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: calc(env(safe-area-inset-top, 0px) + 6px);
+      z-index: 40;
+      background-color: var(--color-background);
+      pointer-events: none;
+    }
+  }
+}
+
 @utility popover-edge {
   border-width: var(--hairline, 1px);
   border-style: solid;
