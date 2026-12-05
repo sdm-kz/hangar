@@ -348,6 +348,10 @@ internal static class Program
         builder.Services.AddSingleton<SessionUiStore>();
         // Projects: named groupings of folders, shown above the folder groups in the sessions sidebar.
         builder.Services.AddSingleton<ProjectStore>();
+        // Where a session goes when it is started from the empty main area with no project picked; see
+        // DefaultFolderStore. And what names such a session from its first message.
+        builder.Services.AddSingleton<DefaultFolderStore>();
+        builder.Services.AddSingleton<SessionNamer>();
         // Widgets: small live views a session opens on anything — their types (personal and per
         // project), the secrets their scripts use, the runner and its cache, and what their views
         // report. See docs/design/widgets.md and Widgets/WidgetEndpoints.cs.
@@ -734,12 +738,25 @@ internal static class Program
 
         // Launching is genuinely async now — it spawns the session's pty host and waits for it to
         // answer its pipe — so the request awaits rather than blocking a thread pool thread on it.
-        app.MapPost("/api/sessions", async (CreateSessionRequest req, SessionManager mgr) =>
+        app.MapPost("/api/sessions", async (CreateSessionRequest req, SessionManager mgr, SessionNamer namer) =>
         {
             if (LaunchRequestProblem(req) is { } problem) return Results.BadRequest(new { error = problem });
+            // Named from its first message: those words at once, then whatever the namer comes back with
+            // (unless the session has been renamed by then; see RenameUnlessRenamedAsync).
+            var prompt = req.InitialPrompt?.Trim();
+            var placeholder = req.AutoName && string.IsNullOrWhiteSpace(req.Name) && !string.IsNullOrEmpty(prompt)
+                ? SessionNamer.Placeholder(prompt)
+                : "";
+            if (placeholder.Length > 0) req = req with { Name = placeholder };
             try
             {
                 var info = await mgr.CreateAsync(req);
+                if (placeholder.Length > 0)
+                    _ = Task.Run(async () =>
+                    {
+                        if (await namer.SuggestAsync(prompt!) is { } name)
+                            await mgr.RenameUnlessRenamedAsync(info.Id, placeholder, name);
+                    });
                 return Results.Created($"/api/sessions/{info.Id}", info);
             }
             catch (Exception ex)
@@ -1379,6 +1396,24 @@ internal static class Program
         }));
 
         // ---- Recent launch presets & folders (shared across devices, persisted server-side) ---
+        // The folder a session started from the empty main area goes to when no project is picked: Settings
+        // → Projects shows and changes it, and the message box asks for a folder there just before it starts
+        // the session (made, linked to the "Default folder" project, and a subfolder of its own if so set).
+        app.MapGet("/api/default-folder", (DefaultFolderStore store) => Results.Ok(store.State()));
+        app.MapPut("/api/default-folder", (DefaultFolderUpdate body, DefaultFolderStore store) =>
+        {
+            try { return Results.Ok(store.Update(body.Folder, body.Subfolders)); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+        app.MapPost("/api/default-folder/prepare", (DefaultFolderPrepare body, DefaultFolderStore store) =>
+        {
+            try { return Results.Ok(store.Prepare(body.Prompt)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return Results.BadRequest(new { error = $"Could not make the default folder: {ex.Message}" });
+            }
+        });
+
         app.MapGet("/api/recents", (RecentsStore store) => Results.Ok(store.Get()));
         app.MapPost("/api/recents/sessions", (RecentSession body, RecentsStore store) => Results.Ok(store.AddSession(body)));
         app.MapPost("/api/recents/sessions/remove", (RecentSession body, RecentsStore store) => Results.Ok(store.RemoveSession(body)));
@@ -2775,6 +2810,8 @@ internal record SideQuestionState(bool Collapsed);
 /// told about while it changes.</summary>
 internal record SessionUiRequest(Dictionary<string, System.Text.Json.JsonElement>? State, bool Quiet = false);
 internal record RenameRequest(string Name);
+internal record DefaultFolderUpdate(string? Folder, bool? Subfolders);
+internal record DefaultFolderPrepare(string? Prompt);
 /// <summary>Body for <c>POST /api/sessions/{id}/message</c>: the text, and any images to paste after
 /// it — each a path upload-image answered with, inside the session's <c>.hangar/uploads/</c>.</summary>
 internal record MessageRequest(string? Text, string[]? Images = null);

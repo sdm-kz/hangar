@@ -25,7 +25,10 @@ curl -X POST http://localhost:5099/api/external/sessions \
 ```
 
 Only `workingDirectory` is required. `model` is `opus`/`sonnet`/`haiku` (or omit for default),
-`permissionMode` is `auto`/`default`/`acceptEdits`/`bypassPermissions`. On success it returns
+`permissionMode` is `auto`/`default`/`acceptEdits`/`bypassPermissions`. `projectId` links a folder no
+project has into that project, `groupId` files the session in one of its project's groups, and
+`"autoName": true` (with no `name`) names it from `initialPrompt`: its first words at once, then a few
+words from `Sessions:NamingModel`. On success it returns
 `201` with the session JSON (same shape the UI uses); the session then appears in the web UI and,
 if `remoteControl` is true, in the Claude Code app. The key authorizes `/api/external/*` only — the
 rest of `/api/*` still requires the browser bearer token.
@@ -41,6 +44,12 @@ $env:HANGAR_API_KEY = "<your-key>"
 scripts\hgr-new-session.ps1 -WorkingDirectory C:\src\myproject -Name build -PermissionMode auto `
     -InitialPrompt 'run the tests and fix any failures'
 ```
+
+**The default folder** (bearer token, like the rest of `/api/*`): `GET /api/default-folder` answers
+`{ folder, effective, subfolders, projectId }`; `PUT /api/default-folder` with `{ folder?, subfolders? }`
+changes it (a full path; empty goes back to `~/Hangar`); `POST /api/default-folder/prepare` with
+`{ prompt }` makes the folder for one new session (linked to the "Default folder" project, and a
+subfolder of its own when `subfolders` is on) and answers `{ path, projectId }`.
 
 **Talking to a session you started.** `POST /api/external/sessions/{id}/message` sends one message to
 a running session's Claude, exactly as typing it into the terminal would — the text goes in as a

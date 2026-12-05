@@ -73,6 +73,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: ["folders", "repositories", "repos", "groups", "templates", "connections", "ssh"],
   },
   { id: "projects.new", tab: "projects", title: "New project", keywords: ["create", "add"] },
+  {
+    id: "projects.defaultFolder",
+    tab: "projects",
+    title: "Default folder for new sessions",
+    keywords: ["no project", "scratch", "subfolder", "start", "empty", "home"],
+  },
   { id: "schedules.list", tab: "schedules", title: "Schedules", keywords: ["cron", "clock", "timer", "run", "template"] },
   { id: "security.password", tab: "security", title: "Password", keywords: ["change", "set", "login", "sign in"] },
   { id: "security.signout", tab: "security", title: "Sign out", keywords: ["log out", "logout"] },

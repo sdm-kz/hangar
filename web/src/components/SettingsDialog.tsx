@@ -465,7 +465,7 @@ function Panel({
     case "nodes":
       return <NodesPanel />;
     case "projects":
-      return <ProjectsPanel key={node ?? ""} projects={projectsOf(node)} onEdit={onEditProject} />;
+      return <ProjectsPanel key={node ?? ""} node={node} projects={projectsOf(node)} onEdit={onEditProject} />;
     case "schedules":
       return (
         // Keyed by the node: nothing of one machine's list stays on screen while the next one's loads.

@@ -46,6 +46,12 @@ public sealed class SessionManagerOptions
     /// from the bound port at startup. Set it explicitly only to override that.
     /// </summary>
     public string SelfUrl { get; set; } = "";
+
+    /// <summary>
+    /// The model that names a session from its first message, when the session is started that way (the
+    /// empty main area's message box; see <see cref="SessionNamer"/>). A small, quick one is plenty.
+    /// </summary>
+    public string NamingModel { get; set; } = "haiku";
 }
 
 /// <summary>Launches and tracks Remote-Control Claude sessions.</summary>
@@ -1066,6 +1072,58 @@ public sealed class SessionManager : IDisposable
     /// in the terminal is handled directly on the session and doesn't come through here, so there's no
     /// echo loop.)
     /// </summary>
+    // The initial prompts still being typed into a session's input box, by session id; see CreateAsync.
+    private readonly ConcurrentDictionary<string, Task> _promptTyping = new();
+
+    /// <summary>
+    /// Rename a session to <paramref name="newName"/>, but only if it is still called
+    /// <paramref name="expected"/>: a name the user gave it meanwhile, by hand or with <c>/rename</c>, wins
+    /// over one worked out for it.
+    /// </summary>
+    /// <remarks>
+    /// Hangar's own name changes at once. Claude's — the <c>/rename</c> typed into its terminal, which is a
+    /// paste and an Enter — waits until Claude is idle at an empty input box: this runs seconds into the
+    /// session's first turn, when a permission prompt or a startup dialog may be up, and an Enter typed
+    /// then would answer it. "Idle" is the launch prompt's test (<see cref="TypeInitialPromptAsync"/>: the
+    /// input box up, nothing in front of it, no prompt waiting) plus no turn running — by the hooks when
+    /// they report, and in any case a screen gone quiet, which a working Claude's spinner never is.
+    /// </remarks>
+    public async Task<bool> RenameUnlessRenamedAsync(string id, string expected, string newName)
+    {
+        if (_promptTyping.TryGetValue(id, out var typing))
+        {
+            try { await typing; }
+            catch { /* it logs its own failures; the rename goes ahead regardless */ }
+        }
+        var clean = ClaudeSession.SanitizeName(newName);
+        if (clean.Length == 0 || !_sessions.TryGetValue(id, out var s) || s.Name != expected) return false;
+        if (!s.Rename(clean)) return false; // raises MetadataChanged -> SavePersisted
+
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            while (waited.Elapsed < RenameReadyTimeout)
+            {
+                await Task.Delay(500, _stopping.Token);
+                if (s.State != SessionState.Running || s.Terminal is not { } term) return true;
+                if (s.Name != clean) return true; // renamed again meanwhile: that name is the one to keep
+                if (!term.AcceptsPaste || IsAwaitingInput(s) || !InputBoxReady(term.ScreenText())) continue;
+                if (_hooks.TryGetStatus(s.Id, out var st) && (st.Busy || st.Waiting)) continue;
+                if (term.MillisSinceOutput < RenameQuietMs) continue;
+                await SendMessageAsync(id, $"/rename {clean}", _stopping.Token);
+                return true;
+            }
+        }
+        catch (OperationCanceledException) { /* shutting down: Hangar has the name; Claude's can wait */ }
+        return true;
+    }
+
+    /// <summary>How long a worked-out name waits for Claude to be idle before its <c>/rename</c> is dropped.</summary>
+    private static readonly TimeSpan RenameReadyTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>How quiet Claude's screen must be to count as idle: longer than any pause in its spinner.</summary>
+    private const long RenameQuietMs = 3000;
+
     public bool Rename(string id, string newName)
     {
         var clean = ClaudeSession.SanitizeName(newName);
@@ -1356,7 +1414,14 @@ public sealed class SessionManager : IDisposable
         }
         SavePersisted();
         RaiseChanged();
-        if (session.PromptToType is { } prompt) _ = TypeInitialPromptAsync(session, prompt);
+        if (session.PromptToType is { } prompt)
+        {
+            // Kept while it runs, so a rename that would type `/rename` into the same input box can wait
+            // for the prompt to be in first (RenameUnlessRenamedAsync).
+            var typing = TypeInitialPromptAsync(session, prompt);
+            _promptTyping[session.Id] = typing;
+            _ = typing.ContinueWith(_ => _promptTyping.TryRemove(session.Id, out var _), TaskScheduler.Default);
+        }
 
         var info = session.ToInfo(ConversationId(session));
         if (linkTo is not null && _projects.AddFolder(linkTo.Id, fullDir) is not null)

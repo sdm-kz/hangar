@@ -48,6 +48,16 @@ screenshot is this session as a chat):
 
 - **Create / select sessions** — each session is a live `claude --remote-control` process in a
   working folder of your choice.
+- **Start one by typing** — with no session selected, the main area is a message box like a session's
+  chat (attach button, message, send). Under it you pick where the session runs: a project, one of its
+  groups, or the **default folder** (Settings → Projects; `~/Hangar` unless set, optionally a new
+  subfolder per session named from the date and the message). Sending starts the session there with the
+  message as its first prompt, opens it on the chat or the terminal as picked, and names it: the
+  message's first words at once, then a few words Claude (`Sessions:NamingModel`) picks, unless you have
+  renamed it by then. Attached files are saved in the folder's `.hangar/uploads` and their paths go into
+  the message. The default folder is linked to a "Default folder" project made on its first use, so its
+  sessions get a sidebar heading and groups like any project's. **More options** opens the New session
+  dialog with the message and folder filled in.
 - **Control from the Claude Code app** — launched sessions register for Remote Control and appear
   by name in the app's session list (computer icon + green dot), so you can carry on from there.
 - **Chat view** — the chat icon in Claude's tab (next to the terminal one), or **Ctrl+`** (Control+`

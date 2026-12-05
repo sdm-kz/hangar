@@ -12,7 +12,7 @@ import {
 } from "@/lib/nodeStream";
 import { presetFromSession, type RecentSession } from "@/lib/recentSessions";
 import { migrateLegacyRecents } from "@/lib/migrateRecents";
-import { carryChatView, chatViewOf } from "@/lib/chatView";
+import { carryChatView, chatViewOf, setChatView } from "@/lib/chatView";
 import { guardFileDrops } from "@/lib/attach";
 import { readUrlState, patchUrlState, SSH_SHELLS } from "@/lib/urlState";
 import { migratePinnedSessions, move } from "@/lib/sessionOrder";
@@ -57,11 +57,11 @@ import { useRecentlyViewed } from "@/lib/recentlyViewed";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { cn } from "@/lib/utils";
-import { Loader2, Menu, Plus } from "lucide-react";
+import { Loader2, Menu } from "lucide-react";
 import { MobileSessionsProgress, ShowSidebarButton } from "@/components/ShowSidebarButton";
 import { SessionsProgressContext, SessionsProgressMenu } from "@/components/SessionsProgressMenu";
 import { combineShellMarks, shellMark, useShellsSeen, type ShellActivity, type ShellMark } from "@/lib/shellActivity";
-import logo from "@/assets/hangar-logo.png";
+import { StartComposer } from "@/components/StartComposer";
 
 type AuthStatus = "loading" | "authed" | "anon";
 
@@ -2068,7 +2068,17 @@ export function App() {
               />
             ) : (
               <EmptyState
-                onNew={() => openNew()}
+                node={activeNode}
+                projects={projectsOf(activeNode)}
+                onStarted={(s, chat) => {
+                  // Before it is shown, so it opens on the view picked there (as the New session dialog does).
+                  setChatView(sessionKey(activeNode, s.id), chat);
+                  onCreated(s, activeNode);
+                }}
+                onMoreOptions={(preset) => {
+                  openNew(preset, activeNode);
+                  setNewDefaultContinue(false); // a first message, not a conversation to pick back up
+                }}
                 onOpenSidebar={() => setSidebarOpen(true)}
                 collapsed={collapsed}
                 onToggleCollapsed={toggleCollapsed}
@@ -2325,13 +2335,19 @@ function NodeUnavailable({
 }
 
 function EmptyState({
-  onNew,
+  node,
+  projects,
+  onStarted,
+  onMoreOptions,
   onOpenSidebar,
   collapsed,
   onToggleCollapsed,
   update,
 }: {
-  onNew: () => void;
+  node: string | null;
+  projects: Project[];
+  onStarted: (s: SessionInfo, chat: boolean) => void;
+  onMoreOptions: (preset: RecentSession) => void;
   onOpenSidebar: () => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -2350,18 +2366,10 @@ function EmptyState({
         <span className="font-semibold">Hangar</span>
         {update}
       </header>
-      <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-        <img src={logo} alt="" className="size-14 object-contain" />
-        <div>
-          <h2 className="text-lg font-semibold">No session selected</h2>
-          <p className="text-sm text-muted-foreground">
-            Pick one from the sessions list, or start a new one in a working folder.
-          </p>
-        </div>
-        <Button onClick={onNew}>
-          <Plus className="size-4" /> New session
-        </Button>
-      </div>
+      {/* No session selected: the main area is a message box that starts one. */}
+      <NodeProvider node={node}>
+        <StartComposer node={node} projects={projects} onCreated={onStarted} onMoreOptions={onMoreOptions} />
+      </NodeProvider>
     </div>
   );
 }

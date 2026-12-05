@@ -6,6 +6,7 @@ import type {
   AllowedNode,
   BrowseResult,
   CreateSessionRequest,
+  DefaultFolderState,
   FileListing,
   FsListing,
   FsResolved,
@@ -602,6 +603,18 @@ function createApi(base: string) {
     },
     removeRecentFolder(path: string): Promise<Recents> {
       return request("/api/recents/folders/remove", { method: "POST", body: JSON.stringify({ path }) });
+    },
+
+    // ---- The default folder: where a session started without a project goes ----
+    getDefaultFolder(): Promise<DefaultFolderState> {
+      return request("/api/default-folder");
+    },
+    setDefaultFolder(patch: { folder?: string; subfolders?: boolean }): Promise<DefaultFolderState> {
+      return request("/api/default-folder", { method: "PUT", body: JSON.stringify(patch) });
+    },
+    /** Make the folder for one new session (and its subfolder, if so set); answers where it is and its project. */
+    prepareDefaultFolder(prompt: string): Promise<{ path: string; projectId: string | null }> {
+      return request("/api/default-folder/prepare", { method: "POST", body: JSON.stringify({ prompt }) });
     },
 
     // ---- Projects (named groupings of folders, server-backed like the recents above) ----

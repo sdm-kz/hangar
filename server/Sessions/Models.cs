@@ -50,7 +50,12 @@ public sealed record CreateSessionRequest(
     /// </summary>
     string? ProjectId = null,
     /// <summary>The virtual folder to file the session in: one of the groups of the project it ends up in.</summary>
-    string? GroupId = null);
+    string? GroupId = null,
+    /// <summary>
+    /// With no <see cref="Name"/>, name the session from <see cref="InitialPrompt"/>: its first words at
+    /// once, then a few words a small model picks (<see cref="SessionNamer"/>). The empty main area's message box asks for it.
+    /// </summary>
+    bool AutoName = false);
 
 /// <summary>
 /// On-disk record of a launched session, used to re-attach to still-running Remote Control

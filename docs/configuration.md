@@ -29,6 +29,7 @@ The tray's first run takes the server's port from `Server:Urls` in the `appsetti
 | `Sessions:ResumeDelayMs`    | Settling delay before auto-resume starts (lets a booting PC come up) | `5000` |
 | `Sessions:ResumeStaggerMs`  | Pause between consecutive auto-resumed launches      | `2000`               |
 | `Sessions:SelfUrl`          | URL a session calls back on (`HANGAR_URL`); empty = derived from the bound port | `""` |
+| `Sessions:NamingModel`      | Model that names a session started from the empty main area's message box, from its first message (a headless `claude -p`, hooks off) | `haiku` |
 | `Hooks:Enabled`             | Register this instance's hooks in `~/.claude/settings.json` (drives busy/waiting/failed status). Off = terminal heuristics only | `true` |
 | `Hooks:Force`               | Claim that registration even when another instance is live on the port it currently names | `false` |
 | `ClaudeCommands:Enabled`    | Install Hangar's `/hgr-*` slash commands in `~/.claude/commands` on every start ([Slash commands](commands.md)) | `true` |

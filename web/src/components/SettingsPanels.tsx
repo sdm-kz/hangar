@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { ClaudeCommandsStatus, ClaudeHooksStatus, Project, UpdateStatus } from "@/types";
+import type { ClaudeCommandsStatus, ClaudeHooksStatus, DefaultFolderState, Project, UpdateStatus } from "@/types";
 import { NodeProvider, useApi } from "@/lib/node";
 import { sessionColor } from "@/lib/sessionColors";
 import { cn } from "@/lib/utils";
@@ -21,9 +21,20 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "Something wen
  * Settings → Projects: every project on the picked node, as a list. Editing one is still the project's
  * own dialog, the same the gear on its sidebar heading opens; its tabs inside these would be a maze.
  */
-export function ProjectsPanel({ projects, onEdit }: { projects: Project[]; onEdit: (id: string | null) => void }) {
+export function ProjectsPanel({
+  node,
+  projects,
+  onEdit,
+}: {
+  node: string | null;
+  projects: Project[];
+  onEdit: (id: string | null) => void;
+}) {
   return (
     <div className="flex flex-col gap-3">
+      <NodeProvider node={node}>
+        <DefaultFolderSection />
+      </NodeProvider>
       <section className="flex flex-col gap-2" data-setting="projects.list">
         {projects.length === 0 ? (
           <p className="text-xs text-muted-foreground">No projects here yet.</p>
@@ -63,6 +74,107 @@ export function ProjectsPanel({ projects, onEdit }: { projects: Project[]; onEdi
 }
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Where a session goes when it is started from the empty main area with no project picked: the folder
+ * (empty = ~/Hangar), and whether each such session gets a new subfolder of its own. The node's own
+ * setting (DefaultFolderStore on the server); the folder is made, and linked to a "Default folder"
+ * project, the first time it is used.
+ */
+function DefaultFolderSection() {
+  const api = useApi();
+  const [state, setState] = useState<DefaultFolderState | null>(null);
+  const [folder, setFolder] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api.getDefaultFolder().then(
+      (d) => {
+        if (!live) return;
+        setState(d);
+        setFolder(d.folder);
+      },
+      (e) => live && setError(message(e))
+    );
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  const save = async (patch: { folder?: string; subfolders?: boolean }) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const d = await api.setDefaultFolder(patch);
+      setState(d);
+      // Only after a save of the folder itself: ticking the box must not throw away a path being typed.
+      if (patch.folder !== undefined) setFolder(d.folder);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const dirty = !!state && folder.trim() !== state.folder;
+  return (
+    <section className="flex flex-col gap-3 rounded-md border p-3" data-setting="projects.defaultFolder">
+      <div>
+        <h3 className="text-sm font-medium">Sessions without a project</h3>
+        <p className="text-xs text-muted-foreground">
+          Where a session goes when you start it from the empty main area and leave it on “Default folder”.
+        </p>
+      </div>
+      <form
+        className="flex flex-col gap-1.5"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          if (dirty) void save({ folder: folder.trim() });
+        }}
+      >
+        <Label htmlFor="default-folder">Default folder</Label>
+        <div className="flex gap-2">
+          <Input
+            id="default-folder"
+            value={folder}
+            placeholder={state?.effective ?? ""}
+            disabled={!state}
+            spellCheck={false}
+            className="font-mono text-xs"
+            onChange={(e) => setFolder(e.target.value)}
+          />
+          <Button type="submit" size="sm" variant="outline" className="h-9" disabled={!dirty || saving}>
+            {saving && <Loader2 className="size-3.5 animate-spin" />}
+            Save
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Made the first time it is used, and linked to a “Default folder” project. Empty means{" "}
+          <code>{state && !state.folder ? state.effective : "Hangar in your user profile"}</code>.
+        </p>
+      </form>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={state?.subfolders ?? false}
+          disabled={!state || saving}
+          onChange={(e) => void save({ subfolders: e.target.checked })}
+        />
+        <span>
+          A new subfolder for each session
+          <span className="block text-xs text-muted-foreground">
+            Named from the date and the first words of the message, like <code>2026-12-05-fix-the-login</code>. Off,
+            they all share the folder, and with it one CLAUDE.md and one <code>--continue</code> history.
+          </span>
+        </span>
+      </label>
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </section>
+  );
+}
 
 /**
  * Settings → Security: this node's password — set the first, or change the one there is — and signing

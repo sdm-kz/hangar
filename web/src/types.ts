@@ -197,6 +197,18 @@ export interface CreateSessionRequest {
   // The project to start in: links a folder no project has into it; a folder another project has is
   // refused. Null = wherever the folder already is.
   projectId?: string | null;
+  // The virtual folder to file it in: one of the groups of the project it ends up in.
+  groupId?: string | null;
+  // With no name, name it from the initial prompt: its first words at once, then a few words Claude picks.
+  autoName?: boolean;
+}
+
+/** The folder a session started from the empty main area goes to when no project is picked (Settings → Projects). */
+export interface DefaultFolderState {
+  folder: string; // as set; "" when never set
+  effective: string; // where sessions actually go: `folder`, else ~/Hangar
+  subfolders: boolean; // a new subfolder for each session, instead of all sharing the folder
+  projectId: string | null; // the "Default folder" project, once the folder has been used
 }
 
 export interface DirEntry {

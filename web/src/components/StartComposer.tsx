@@ -1,0 +1,735 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  CornerDownRight,
+  FileText,
+  Folder,
+  House,
+  Loader2,
+  MessageSquare,
+  Paperclip,
+  Send,
+  SlidersHorizontal,
+  SquareTerminal,
+  X,
+} from "lucide-react";
+import type { DefaultFolderState, Project, SessionInfo } from "@/types";
+import type { RecentSession } from "@/lib/recentSessions";
+import { useApi } from "@/lib/node";
+import { projectForDir, sameFolder, sortedByName } from "@/lib/projects";
+import { useFileDrop } from "@/lib/attach";
+import { useDismissable } from "@/lib/useDismissable";
+import { groupIcon } from "@/lib/groupIcons";
+import { sessionColor } from "@/lib/sessionColors";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import logo from "@/assets/hangar-logo.png";
+import { DropCue } from "./DropCue";
+import { FolderPicker } from "./FolderPicker";
+import { ProjectGlyph } from "./ProjectGlyph";
+
+/**
+ * Where a session started from here runs: a project (and, optionally, one of its groups), or the default
+ * folder. `projectId` null is the default folder, whichever project it is linked to (DefaultFolderStore).
+ */
+interface Place {
+  projectId: string | null;
+  groupId: string | null;
+}
+
+const DEFAULT_PLACE: Place = { projectId: null, groupId: null };
+const DRAFT_KEY = "hangar.start.draft";
+const placeKey = (node: string | null) => `hangar.start.place.${node ?? ""}`;
+const recentKey = (node: string | null) => `hangar.start.recent.${node ?? ""}`;
+const CHAT_KEY = "hangar.start.chat";
+
+function read<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : (JSON.parse(v) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function write(key: string, value: unknown) {
+  try {
+    if (value === null || value === "") localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable: it just isn't remembered */
+  }
+}
+
+const samePlace = (a: Place, b: Place) => a.projectId === b.projectId && a.groupId === b.groupId;
+
+/** `name` in `dir`, with the separator `dir` already uses. */
+function join(dir: string, ...names: string[]): string {
+  const sep = dir.includes("\\") ? "\\" : "/";
+  return [dir.replace(/[\\/]+$/, ""), ...names].join(sep);
+}
+
+const quoted = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
+
+/**
+ * The empty main area, when no session is selected: a message box like a session's chat, which starts a
+ * new session with what is typed as its first message. Under it, where the session runs — a project or
+ * one of its groups, or the default folder — and whether it opens on the chat or the terminal.
+ *
+ * Sending makes the folder (the default folder's own subfolder, when so set), uploads the attached files
+ * into it, starts the session there with the message as its initial prompt and has it named from that
+ * message, then hands it to `onCreated`, which selects it. From there it is an ordinary session.
+ */
+export function StartComposer({
+  node,
+  projects,
+  onCreated,
+  onMoreOptions,
+}: {
+  /** The node the session is started on: the one being looked at. */
+  node: string | null;
+  projects: Project[];
+  onCreated: (s: SessionInfo, chat: boolean) => void;
+  /** Open the full New session dialog with this filled in. */
+  onMoreOptions: (preset: RecentSession) => void;
+}) {
+  const api = useApi();
+  // A touch screen: no keyboard focus on arrival (it would pop the keyboard up), and Enter is a new line.
+  const coarse = useMemo(() => window.matchMedia?.("(pointer: coarse)").matches ?? false, []);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(() => read(DRAFT_KEY, ""));
+  const [files, setFiles] = useState<File[]>([]);
+  const [place, setPlace] = useState<Place>(() => read(placeKey(node), DEFAULT_PLACE));
+  const [recent, setRecent] = useState<Place[]>(() => read(recentKey(node), []));
+  // The folder picked by hand ("Other folder…"), else null for the place's own.
+  const [folderIdx, setFolderIdx] = useState(0);
+  const [customDir, setCustomDir] = useState<string | null>(null);
+  const [chat, setChat] = useState(() => read(CHAT_KEY, true));
+  const [defaults, setDefaults] = useState<DefaultFolderState | null>(null);
+  // The node has no default folder to offer: one from before it existed answers 404.
+  const [noDefaults, setNoDefaults] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [folderOpen, setFolderOpen] = useState(false);
+
+  // Another node is another set of projects, and its own remembered place.
+  useEffect(() => {
+    setPlace(read(placeKey(node), DEFAULT_PLACE));
+    setRecent(read(recentKey(node), []));
+    setFolderIdx(0);
+    setCustomDir(null);
+  }, [node]);
+
+  useEffect(() => {
+    let live = true;
+    setDefaults(null);
+    setNoDefaults(false);
+    api.getDefaultFolder().then(
+      (d) => live && setDefaults(d),
+      () => live && setNoDefaults(true)
+    );
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  useEffect(() => write(DRAFT_KEY, text), [text]);
+
+  const defaultProject = defaults?.projectId ? projects.find((p) => p.id === defaults.projectId) ?? null : null;
+  const others = useMemo(
+    () => sortedByName(projects.filter((p) => p.id !== defaultProject?.id)),
+    [projects, defaultProject?.id]
+  );
+
+  // A remembered place whose project or group has gone since falls back to what is left of it.
+  const project = place.projectId ? others.find((p) => p.id === place.projectId) ?? null : null;
+  const effective: Place = place.projectId && !project ? DEFAULT_PLACE : place;
+  const groupsOf = (p: Project | null) => p?.groups ?? [];
+  const group =
+    groupsOf(effective.projectId ? project : defaultProject).find((g) => g.id === effective.groupId) ?? null;
+
+  const pick = (next: Place) => {
+    setPlace(next);
+    write(placeKey(node), next);
+    setFolderIdx(0);
+    setCustomDir(null);
+    setPickerOpen(false);
+    setError(null);
+    areaRef.current?.focus();
+  };
+
+  const isDefault = effective.projectId === null;
+  const folders = project?.folders ?? [];
+  const folder = customDir ?? (isDefault ? null : folders[Math.min(folderIdx, folders.length - 1)] ?? null);
+  const placeLabel = (isDefault ? "Default folder" : project!.name) + (group ? ` › ${group.name}` : "");
+
+  const addFiles = useCallback((list: File[]) => {
+    if (list.length) setFiles((cur) => [...cur, ...list]);
+  }, []);
+  const drop = useFileDrop(addFiles);
+
+  const hasContent = !!text.trim() || files.length > 0;
+  const canSend = hasContent && !sending && (isDefault ? !!defaults || !!customDir : !!folder);
+
+  async function send() {
+    if (!canSend) {
+      if (hasContent && !isDefault && !folder) setError(`${project?.name} has no folder yet. Pick one under “Other folder…”.`);
+      return;
+    }
+    const prompt = text.trim();
+    setSending(true);
+    setError(null);
+    try {
+      // Where it runs, made ready. The default folder is made, linked to its project and given a subfolder
+      // by the server; a project's folder is already there. A folder picked by hand that no project has is
+      // linked into the picked project as the session starts, as the New session dialog does.
+      let dir: string;
+      let projectId: string | null = null;
+      let groupId: string | null = group?.id ?? null;
+      if (isDefault && !customDir) {
+        const prep = await api.prepareDefaultFolder(prompt);
+        dir = prep.path;
+        // A group of the "Default folder" project only applies while the folder is still that project's.
+        if (groupId && prep.projectId !== defaultProject?.id) groupId = null;
+      } else {
+        dir = folder!;
+        // Asked for whenever the folder isn't already the picked project's: one no project has is linked
+        // into it, and one another project has is refused by the server, with a message saying whose it
+        // is, as the New session dialog does, rather than the session quietly landing over there.
+        const owner = projectForDir(dir, projects);
+        const want = isDefault ? defaultProject : project;
+        if (want && owner?.id !== want.id) projectId = want.id;
+        if (!want) groupId = null;
+      }
+
+      // Attached files go into the folder's .hangar/uploads, and their paths into the message, for Claude
+      // to read: the session doesn't exist yet, so there is no chat to send an image through.
+      let message = prompt;
+      if (files.length) {
+        const uploads = join(dir, ".hangar", "uploads");
+        await api.fsMkdir(uploads);
+        const { paths } = await api.fsUpload(uploads, files);
+        message = [prompt, ...paths.map(quoted)].filter(Boolean).join(prompt ? "\n\n" : " ");
+      }
+
+      const s = await api.createSession({
+        workingDirectory: dir,
+        remoteControl: true,
+        model: null,
+        initialPrompt: message,
+        permissionMode: "auto",
+        projectId,
+        groupId,
+        autoName: true,
+      });
+      await api.addRecentFolder(dir).catch(() => {});
+      const nextRecent = [effective, ...recent.filter((r) => !samePlace(r, effective))].slice(0, 4);
+      setRecent(nextRecent);
+      write(recentKey(node), nextRecent);
+      // Written here, not left to the effect: selecting the new session unmounts this before it would run.
+      write(DRAFT_KEY, "");
+      setText("");
+      setFiles([]);
+      onCreated(s, chat);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not start the session.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const moreOptions = () =>
+    onMoreOptions({
+      workingDirectory: folder ?? defaults?.effective ?? "",
+      name: "",
+      command: text.trim(),
+      model: "",
+      remoteControl: true,
+      permissionMode: "auto",
+    });
+
+  // Recent places other than the current one, that are still there.
+  const recentChips = recent
+    .filter((r) => !samePlace(r, effective))
+    .map((r) => {
+      const p = r.projectId ? others.find((x) => x.id === r.projectId) ?? null : null;
+      if (r.projectId && !p) return null;
+      const g = groupsOf(r.projectId ? p : defaultProject).find((x) => x.id === r.groupId) ?? null;
+      if (r.groupId && !g) return null;
+      return { place: r, project: p, label: (p ? p.name : "Default folder") + (g ? ` › ${g.name}` : "") };
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x)
+    .slice(0, 3);
+
+  const pickerRef = useDismissable(pickerOpen, () => setPickerOpen(false));
+  const folderRef = useDismissable(folderOpen, () => setFolderOpen(false));
+
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
+      <div className="flex w-full max-w-2xl flex-col gap-4">
+        <div className="flex flex-col items-center gap-2 text-center">
+          <img src={logo} alt="" className="size-12 object-contain" />
+          <h2 className="text-lg font-semibold">What should Claude work on?</h2>
+          <p className="text-sm text-muted-foreground">
+            Sending starts a new session. Pick a project or group, or leave it in the default folder.
+          </p>
+        </div>
+
+        <div className="relative flex flex-col gap-1.5" {...drop.dropProps}>
+          {drop.over && <DropCue className="-inset-1 rounded-xl" />}
+          {error && <p className="text-xs text-destructive">{error}</p>}
+          {!error && noDefaults && isDefault && !customDir && (
+            <p className="text-xs text-muted-foreground">
+              This machine’s Hangar has no default folder yet (it needs an update). Pick a project, another
+              folder, or More options.
+            </p>
+          )}
+          {files.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {files.map((f, i) => (
+                <span key={`${f.name}-${i}`} className="flex items-center gap-1 rounded-md border bg-muted px-2 py-0.5 text-xs">
+                  <FileText className="size-3.5 text-muted-foreground" />
+                  <span className="max-w-[12rem] truncate">{f.name}</span>
+                  <button
+                    type="button"
+                    title="Remove"
+                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-end gap-2 rounded-xl border bg-background px-1.5 py-1 shadow-sm focus-within:ring-1 focus-within:ring-ring">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              title="Attach images or files (or drop them here)"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Paperclip className="size-4" />
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                addFiles(Array.from(e.target.files ?? []));
+                e.target.value = "";
+              }}
+            />
+            <textarea
+              ref={areaRef}
+              rows={3}
+              autoFocus={!coarse}
+              value={text}
+              placeholder={`Message Claude to start a session in ${placeLabel}`}
+              aria-label="First message for a new session"
+              className="max-h-64 min-h-16 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-muted-foreground"
+              onChange={(e) => {
+                setText(e.target.value);
+                if (error) setError(null);
+              }}
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData.files ?? []);
+                if (!pasted.length) return;
+                e.preventDefault();
+                addFiles(pasted);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                // On a phone Enter is a new line and the button sends, as in a session's chat.
+                if (e.key === "Enter" && !e.shiftKey && !coarse) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <Button
+              size="icon"
+              className="size-7 shrink-0"
+              title="Start the session (Enter)"
+              aria-label="Start the session"
+              disabled={!canSend}
+              onClick={() => void send()}
+            >
+              {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div ref={pickerRef} className="relative">
+              <button
+                type="button"
+                className="flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs hover:bg-accent"
+                aria-haspopup="listbox"
+                aria-expanded={pickerOpen}
+                title="Where the session runs"
+                onClick={() => {
+                  setPickerOpen((o) => !o);
+                  setFolderOpen(false);
+                }}
+              >
+                {isDefault ? (
+                  <House className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <ProjectGlyph project={project} className="size-3.5" />
+                )}
+                <span className="max-w-[16rem] truncate">{placeLabel}</span>
+                <ChevronDown className="size-3.5 text-muted-foreground" />
+              </button>
+              {pickerOpen && (
+                <PlaceList
+                  defaults={defaults}
+                  defaultProject={defaultProject}
+                  projects={others}
+                  value={effective}
+                  onPick={pick}
+                />
+              )}
+            </div>
+
+            <div ref={folderRef} className="relative min-w-0">
+              <button
+                type="button"
+                className="flex h-7 min-w-0 max-w-[18rem] items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                title={folder ?? defaults?.effective ?? "Where the session runs"}
+                onClick={() => {
+                  setFolderOpen((o) => !o);
+                  setPickerOpen(false);
+                }}
+              >
+                <Folder className="size-3.5 shrink-0" />
+                <span className="truncate">
+                  {folder ?? (isDefault ? defaults?.effective ?? "…" : `${project?.name} has no folder`)}
+                </span>
+                {!customDir && isDefault && defaults?.subfolders && (
+                  <span className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] text-foreground">new subfolder</span>
+                )}
+                {!customDir && !isDefault && folders.length > 1 && (
+                  <span className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] text-foreground">
+                    {Math.min(folderIdx, folders.length - 1) + 1} of {folders.length}
+                  </span>
+                )}
+              </button>
+              {folderOpen && (
+                <FolderMenu
+                  folders={isDefault ? [] : folders}
+                  current={folder}
+                  custom={customDir}
+                  onPick={(i) => {
+                    setFolderIdx(i);
+                    setCustomDir(null);
+                    setFolderOpen(false);
+                  }}
+                  onCustom={(dir) => {
+                    // A folder of the place's own, typed in, is that folder rather than a custom one.
+                    const i = folders.findIndex((f) => sameFolder(f, dir));
+                    if (i >= 0) {
+                      setFolderIdx(i);
+                      setCustomDir(null);
+                    } else setCustomDir(dir);
+                    setFolderOpen(false);
+                    setError(null);
+                  }}
+                  onReset={
+                    customDir
+                      ? () => {
+                          setCustomDir(null);
+                          setFolderOpen(false);
+                        }
+                      : undefined
+                  }
+                />
+              )}
+            </div>
+
+            <span className="flex-1" />
+
+            <div role="group" aria-label="Open the new session in" className="flex rounded-md border p-0.5">
+              {[
+                { on: true, label: "Chat", Icon: MessageSquare },
+                { on: false, label: "Terminal", Icon: SquareTerminal },
+              ].map(({ on, label, Icon }) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={chat === on}
+                  className={cn(
+                    "flex h-6 items-center gap-1 rounded px-2 text-xs",
+                    chat === on ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                  onClick={() => {
+                    setChat(on);
+                    write(CHAT_KEY, on);
+                  }}
+                >
+                  <Icon className="size-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              title="Model, permission mode, name, remote control: the New session dialog, with this filled in"
+              onClick={moreOptions}
+            >
+              <SlidersHorizontal className="size-3.5" />
+              More options
+            </button>
+          </div>
+        </div>
+
+        {recentChips.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            <span>Recent:</span>
+            {recentChips.map((r) => (
+              <button
+                key={`${r.place.projectId}:${r.place.groupId}`}
+                type="button"
+                className="flex h-6 items-center gap-1.5 rounded-full border px-2 text-foreground hover:bg-accent"
+                onClick={() => pick(r.place)}
+              >
+                {r.project ? (
+                  <ProjectGlyph project={r.project} className="size-3" />
+                ) : (
+                  <House className="size-3 text-muted-foreground" />
+                )}
+                {r.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {!coarse && (
+          <p className="text-center text-xs text-muted-foreground">Enter starts the session · Shift+Enter for a new line</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One row of the place list: what it is, and the place it picks. */
+interface Row {
+  place: Place;
+  label: string;
+  sub?: string;
+  kind: "default" | "project" | "group";
+  project: Project | null;
+  icon?: string | null;
+  color?: string | null;
+}
+
+/**
+ * The places to start in, narrowed by what is typed: the default folder and its groups first, then each
+ * project with its groups under it. Typing matches a project's name (and keeps all its groups) or a
+ * group's (and keeps the project above it, so the row says whose group it is).
+ */
+function PlaceList({
+  defaults,
+  defaultProject,
+  projects,
+  value,
+  onPick,
+}: {
+  defaults: DefaultFolderState | null;
+  defaultProject: Project | null;
+  projects: Project[];
+  value: Place;
+  onPick: (p: Place) => void;
+}) {
+  const id = useId();
+  const [query, setQuery] = useState("");
+  /** The rows for a query: the default folder's, then a "Projects" heading over each project's that match. */
+  const rowsFor = (q: string): (Row | { heading: string })[] => {
+    const has = (s: string) => !q || s.toLowerCase().includes(q);
+    // A project's row and its groups', or nothing when neither matches; `p` null (or the default project) is the default folder.
+    const rowsOf = (p: Project | null, name: string, sub: string | undefined): Row[] => {
+      const isDefault = !p || p === defaultProject;
+      const projectId = isDefault ? null : p.id;
+      const matched = has(name);
+      const groups = (p?.groups ?? []).filter((g) => matched || has(g.name));
+      if (!matched && groups.length === 0) return [];
+      return [
+        { place: { projectId, groupId: null }, label: name, sub, kind: isDefault ? "default" : "project", project: p },
+        ...groups.map((g): Row => ({
+          place: { projectId, groupId: g.id },
+          label: g.name,
+          kind: "group",
+          project: p,
+          icon: g.icon,
+          color: g.color,
+        })),
+      ];
+    };
+    const projectRows = projects.flatMap((p) =>
+      rowsOf(p, p.name, p.folders.length === 1 ? p.folders[0] : p.folders.length === 0 ? "No folder yet" : `${p.folders.length} folders`)
+    );
+    return [
+      ...rowsOf(
+        defaultProject,
+        "Default folder",
+        defaults ? `${defaults.effective}${defaults.subfolders ? ", a new subfolder each time" : ""}` : undefined
+      ),
+      ...(projectRows.length ? [{ heading: "Projects" }, ...projectRows] : []),
+    ];
+  };
+  const rows = rowsFor(query.trim().toLowerCase());
+  const options = rows.filter((r): r is Row => "place" in r);
+  const [active, setActive] = useState(() => Math.max(0, options.findIndex((o) => samePlace(o.place, value))));
+  const at = Math.min(active, Math.max(0, options.length - 1));
+
+  useEffect(() => {
+    document.getElementById(`${id}-${at}`)?.scrollIntoView({ block: "nearest" });
+  }, [at, id]);
+
+  return (
+    <div className="absolute left-0 top-full z-50 mt-1 flex w-80 flex-col gap-1 rounded-md popover-edge bg-popover p-1 text-popover-foreground shadow-md">
+      <input
+        autoFocus
+        value={query}
+        placeholder="Find a project or group"
+        aria-label="Find a project or group"
+        role="combobox"
+        aria-controls={`${id}-list`}
+        aria-expanded
+        aria-activedescendant={options.length ? `${id}-${at}` : undefined}
+        className="h-8 rounded-md field-edge bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        onChange={(e) => {
+          setQuery(e.target.value);
+          // On the first row that matches by its own name: typing a group's name means that group, not
+          // the project drawn above it to say whose it is. Worked out from the new query, as the
+          // options shown are still the old one's until the next render.
+          const nq = e.target.value.trim().toLowerCase();
+          const next = rowsFor(nq).filter((r): r is Row => "place" in r);
+          setActive(Math.max(0, next.findIndex((r) => r.label.toLowerCase().includes(nq))));
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const n = options.length;
+            if (n) setActive((at + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            if (options[at]) onPick(options[at].place);
+          }
+        }}
+      />
+      <div id={`${id}-list`} role="listbox" className="max-h-72 overflow-y-auto overscroll-contain">
+        {options.length === 0 && <div className="px-2 py-1.5 text-xs text-muted-foreground">No project or group matches.</div>}
+        {rows.map((r, i) => {
+          if (!("place" in r))
+            return (
+              <div key={`h${i}`} className="px-2 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {r.heading}
+              </div>
+            );
+          const n = options.indexOf(r);
+          const selected = samePlace(r.place, value);
+          const GroupIcon = groupIcon(r.icon);
+          const tint = sessionColor(r.color ?? null);
+          return (
+            <div
+              key={`${r.place.projectId}:${r.place.groupId}`}
+              id={`${id}-${n}`}
+              role="option"
+              aria-selected={selected}
+              onMouseEnter={() => setActive(n)}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onPick(r.place);
+              }}
+              className={cn(
+                "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm",
+                r.kind === "group" && "pl-6",
+                n === at && "bg-accent"
+              )}
+            >
+              {r.kind === "default" && <House className="size-3.5 shrink-0 text-muted-foreground" />}
+              {r.kind === "project" && <ProjectGlyph project={r.project} className="size-3.5 shrink-0" />}
+              {r.kind === "group" && (
+                <>
+                  <CornerDownRight className="size-3 shrink-0 text-muted-foreground" />
+                  <GroupIcon className="size-3.5 shrink-0" style={tint ? { color: tint } : undefined} />
+                </>
+              )}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{r.label}</span>
+                {r.sub && <span className="truncate text-[11px] text-muted-foreground">{r.sub}</span>}
+              </span>
+              <Check className={cn("size-3.5 shrink-0", selected ? "opacity-100" : "opacity-0")} />
+            </div>
+          );
+        })}
+      </div>
+      <div className="border-t px-2 pb-0.5 pt-1.5 text-[11px] text-muted-foreground">↑↓ to move · Enter to pick · Esc to close</div>
+    </div>
+  );
+}
+
+/** The place's folders to choose between, and any other folder, browsed or typed. */
+function FolderMenu({
+  folders,
+  current,
+  custom,
+  onPick,
+  onCustom,
+  onReset,
+}: {
+  folders: string[];
+  current: string | null;
+  custom: string | null;
+  onPick: (index: number) => void;
+  onCustom: (dir: string) => void;
+  /** Go back from a folder picked by hand to the place's own; absent when none was. */
+  onReset?: () => void;
+}) {
+  const [other, setOther] = useState(custom ?? "");
+  return (
+    <div className="absolute left-0 top-full z-50 mt-1 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md popover-edge bg-popover p-1 text-popover-foreground shadow-md">
+      {folders.map((f, i) => (
+        <button
+          key={f}
+          type="button"
+          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+          onClick={() => onPick(i)}
+        >
+          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{f}</span>
+          <Check className={cn("size-3.5 shrink-0", !custom && current && sameFolder(current, f) ? "opacity-100" : "opacity-0")} />
+        </button>
+      ))}
+      {onReset && (
+        <button type="button" className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent" onClick={onReset}>
+          Back to the {folders.length ? "project's folder" : "default folder"}
+        </button>
+      )}
+      {(folders.length > 0 || onReset) && <div className="my-0.5 h-px bg-border" />}
+      <div className="flex flex-col gap-1 px-1 pb-1">
+        <span className="px-1 text-[11px] text-muted-foreground">Other folder…</span>
+        <form
+          className="flex gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (other.trim()) onCustom(other.trim());
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <FolderPicker value={other} onChange={setOther} />
+          </div>
+          <Button type="submit" size="sm" variant="outline" className="h-9" disabled={!other.trim()}>
+            Use
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}
