@@ -514,6 +514,7 @@ export function StartComposer({
                 <FolderMenu
                   folders={isDefault ? [] : folders}
                   current={folder}
+                  selected={folder ?? (isDefault ? defaults?.effective ?? null : null)}
                   custom={customDir}
                   onPick={(i) => {
                     setFolderIdx(i);
@@ -815,10 +816,15 @@ function PlaceList({
   );
 }
 
-/** The place's folders to choose between, and any other folder, browsed or typed. */
+/**
+ * The place's folders to choose between, and any other folder, browsed or typed. The box starts on the
+ * folder in use, so it can be edited (a subfolder of it, say) rather than typed out again, and browsing
+ * starts there too.
+ */
 function FolderMenu({
   folders,
   current,
+  selected,
   custom,
   onPick,
   onCustom,
@@ -826,13 +832,18 @@ function FolderMenu({
 }: {
   folders: string[];
   current: string | null;
+  /** The folder the session would run in now, as the chip shows it: what the box starts on. */
+  selected: string | null;
   custom: string | null;
   onPick: (index: number) => void;
   onCustom: (dir: string) => void;
   /** Go back from a folder picked by hand to the place's own; absent when none was. */
   onReset?: () => void;
 }) {
-  const [other, setOther] = useState(custom ?? "");
+  const [other, setOther] = useState(selected ?? "");
+  // Using the folder already in use would change nothing, or, for the default folder, would trade its
+  // new subfolder per session for the folder itself.
+  const unchanged = !!selected && sameFolder(other.trim(), selected);
   return (
     <div className="absolute left-0 top-full z-50 mt-1 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md popover-edge bg-popover p-1 text-popover-foreground shadow-md">
       {folders.map((f, i) => (
@@ -859,13 +870,13 @@ function FolderMenu({
           className="flex gap-1"
           onSubmit={(e) => {
             e.preventDefault();
-            if (other.trim()) onCustom(other.trim());
+            if (other.trim() && !unchanged) onCustom(other.trim());
           }}
         >
           <div className="min-w-0 flex-1">
             <FolderPicker value={other} onChange={setOther} />
           </div>
-          <Button type="submit" size="sm" variant="outline" className="h-9" disabled={!other.trim()}>
+          <Button type="submit" size="sm" variant="outline" className="h-9" disabled={!other.trim() || unchanged}>
             Use
           </Button>
         </form>

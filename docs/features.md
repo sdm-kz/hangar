@@ -58,7 +58,9 @@ screenshot is this session as a chat):
   message's first words at once, then a few words Claude (`Sessions:NamingModel`) picks, unless you have
   renamed it by then. `/`, `@` and `#` suggest commands, files and sessions as a session's message box does (no files while the default folder gives each session a new subfolder: it isn't made yet). Attached files are saved in the folder's `.hangar/uploads` and their paths go into
   the message. The default folder is linked to a "Default folder" project made on its first use, so its
-  sessions get a sidebar heading and groups like any project's. **More options** opens the New session
+  sessions get a sidebar heading and groups like any project's. The folder beside it lists the project's
+  folders and takes any other, typed or browsed; its box starts on the folder in use, so a subfolder of it
+  is a few keys away. **More options** opens the New session
   dialog with the message, folder and model filled in. The Hangar logo at the top of the sidebar comes back
   to it from any session, as does the small one beside the show-sidebar button while the sidebar is hidden
   (a middle-click opens it in a new tab).
