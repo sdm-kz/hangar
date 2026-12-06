@@ -11,6 +11,7 @@ import {
   Paperclip,
   Send,
   SlidersHorizontal,
+  Sparkles,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import logo from "@/assets/hangar-logo.png";
 import { DropCue } from "./DropCue";
 import { NodePicker, type LaunchNode } from "./NodePicker";
 import { FolderPicker } from "./FolderPicker";
+import { MODELS } from "./LaunchOptions";
 import { ProjectGlyph } from "./ProjectGlyph";
 import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
 import { steppedZoom, usePersistentZoom, useWheelZoom, ZoomControls, zoomKey } from "./ZoomControls";
@@ -46,6 +48,7 @@ const DRAFT_KEY = "hangar.start.draft";
 const placeKey = (node: string | null) => `hangar.start.place.${node ?? ""}`;
 const recentKey = (node: string | null) => `hangar.start.recent.${node ?? ""}`;
 const CHAT_KEY = "hangar.start.chat";
+const MODEL_KEY = "hangar.start.model";
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -116,6 +119,11 @@ export function StartComposer({
   const [folderIdx, setFolderIdx] = useState(0);
   const [customDir, setCustomDir] = useState<string | null>(null);
   const [chat, setChat] = useState(() => read(CHAT_KEY, true));
+  // "" is Claude's own default. A remembered one no longer offered falls back to it.
+  const [model, setModel] = useState(() => {
+    const m = read(MODEL_KEY, "");
+    return MODELS.some((x) => x.value === m) ? m : "";
+  });
   const [defaults, setDefaults] = useState<DefaultFolderState | null>(null);
   // The node has no default folder to offer: one from before it existed answers 404.
   const [noDefaults, setNoDefaults] = useState(false);
@@ -123,6 +131,7 @@ export function StartComposer({
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
   // The chats' own zoom, shared with them: what is written here is the size the session's chat shows it.
   // The buttons, Ctrl/⌘ with + - 0 while something here has focus, and Ctrl/⌘-wheel, as in a chat.
   const [zoom, setZoom] = usePersistentZoom("chat");
@@ -247,7 +256,7 @@ export function StartComposer({
       const s = await api.createSession({
         workingDirectory: dir,
         remoteControl: true,
-        model: null,
+        model: model || null,
         initialPrompt: message,
         permissionMode: "auto",
         projectId,
@@ -275,7 +284,7 @@ export function StartComposer({
       workingDirectory: folder ?? defaults?.effective ?? "",
       name: "",
       command: text.trim(),
-      model: "",
+      model,
       remoteControl: true,
       permissionMode: "auto",
     });
@@ -295,6 +304,8 @@ export function StartComposer({
 
   const pickerRef = useDismissable(pickerOpen, () => setPickerOpen(false));
   const folderRef = useDismissable(folderOpen, () => setFolderOpen(false));
+  const modelRef = useDismissable(modelOpen, () => setModelOpen(false));
+  const modelLabel = MODELS.find((m) => m.value === model)?.label ?? "Default";
 
   return (
     <div
@@ -438,6 +449,7 @@ export function StartComposer({
                 setError(null);
                 setPickerOpen(false);
                 setFolderOpen(false);
+                setModelOpen(false);
               }}
               disabled={sending}
               compact
@@ -452,6 +464,7 @@ export function StartComposer({
                 onClick={() => {
                   setPickerOpen((o) => !o);
                   setFolderOpen(false);
+                  setModelOpen(false);
                 }}
               >
                 {isDefault ? (
@@ -481,6 +494,7 @@ export function StartComposer({
                 onClick={() => {
                   setFolderOpen((o) => !o);
                   setPickerOpen(false);
+                  setModelOpen(false);
                 }}
               >
                 <Folder className="size-3.5 shrink-0" />
@@ -530,6 +544,54 @@ export function StartComposer({
 
             <span className="flex-1" />
 
+            <div ref={modelRef} className="relative">
+              <button
+                type="button"
+                className={cn(
+                  "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs hover:bg-accent hover:text-foreground",
+                  model ? "border text-foreground" : "text-muted-foreground"
+                )}
+                aria-haspopup="listbox"
+                aria-expanded={modelOpen}
+                title={model ? `Model: ${modelLabel}` : "Model: Claude's default"}
+                onClick={() => {
+                  setModelOpen((o) => !o);
+                  setPickerOpen(false);
+                  setFolderOpen(false);
+                }}
+              >
+                <Sparkles className="size-3.5 shrink-0" />
+                {model ? modelLabel : "Default model"}
+                <ChevronDown className="size-3.5 text-muted-foreground" />
+              </button>
+              {modelOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Model"
+                  className="absolute left-0 top-full z-50 mt-1 flex w-40 flex-col rounded-md popover-edge bg-popover p-1 text-popover-foreground shadow-md"
+                >
+                  {MODELS.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      role="option"
+                      aria-selected={m.value === model}
+                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+                      onClick={() => {
+                        setModel(m.value);
+                        write(MODEL_KEY, m.value);
+                        setModelOpen(false);
+                        areaRef.current?.focus();
+                      }}
+                    >
+                      <span className="flex-1">{m.label}</span>
+                      <Check className={cn("size-3.5 shrink-0", m.value === model ? "opacity-100" : "opacity-0")} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div role="group" aria-label="Open the new session in" className="flex rounded-md border p-0.5">
               {[
                 { on: true, label: "Chat", Icon: MessageSquare },
@@ -556,7 +618,7 @@ export function StartComposer({
             <button
               type="button"
               className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-              title="Model, permission mode, name, remote control: the New session dialog, with this filled in"
+              title="Permission mode, name, remote control: the New session dialog, with this filled in"
               onClick={moreOptions}
             >
               <SlidersHorizontal className="size-3.5" />

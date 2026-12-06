@@ -53,12 +53,13 @@ screenshot is this session as a chat):
   unless you pick a paired one; shown only when there are peers), then a project, one of its
   groups, or the **default folder** (Settings → Projects; `~/Hangar` unless set, optionally a new
   subfolder per session named from the date and the message). Sending starts the session there with the
-  message as its first prompt, opens it on the chat or the terminal as picked, and names it: the
+  message as its first prompt, on the model picked beside the Chat/Terminal switch (Claude's default
+  unless you pick Opus, Sonnet or Haiku; remembered for next time), opens it on the chat or the terminal as picked, and names it: the
   message's first words at once, then a few words Claude (`Sessions:NamingModel`) picks, unless you have
   renamed it by then. `/`, `@` and `#` suggest commands, files and sessions as a session's message box does (no files while the default folder gives each session a new subfolder: it isn't made yet). Attached files are saved in the folder's `.hangar/uploads` and their paths go into
   the message. The default folder is linked to a "Default folder" project made on its first use, so its
   sessions get a sidebar heading and groups like any project's. **More options** opens the New session
-  dialog with the message and folder filled in. The Hangar logo at the top of the sidebar comes back
+  dialog with the message, folder and model filled in. The Hangar logo at the top of the sidebar comes back
   to it from any session, as does the small one beside the show-sidebar button while the sidebar is hidden
   (a middle-click opens it in a new tab).
 - **Control from the Claude Code app** — launched sessions register for Remote Control and appear
