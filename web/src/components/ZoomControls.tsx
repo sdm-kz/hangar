@@ -62,6 +62,51 @@ export function usePersistentZoom(key: string): [number, (zoom: number) => void]
   return [zoom, set];
 }
 
+/** The stop `delta` stops from `zoom`, held at the ends. */
+export function steppedZoom(zoom: number, delta: number): number {
+  const i = ZOOM_LEVELS.indexOf(zoom) + delta;
+  return ZOOM_LEVELS[Math.max(0, Math.min(ZOOM_LEVELS.length - 1, i))];
+}
+
+/**
+ * What a key does to a zoom, as the terminal has it: Ctrl/⌘ with + or − steps it (1, -1), with 0 puts
+ * it back (0); null for any other key.
+ */
+export function zoomKey(e: { key: string; code: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }): 1 | -1 | 0 | null {
+  if (e.altKey || !(e.ctrlKey || e.metaKey)) return null;
+  if (e.key === "+" || e.key === "=" || e.code === "Equal" || e.code === "NumpadAdd") return 1;
+  if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") return -1;
+  if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") return 0;
+  return null;
+}
+
+// Ctrl-wheel travel per zoom step, as in the terminal: a mouse notch steps at once, a pinch ramps.
+const WHEEL_ZOOM_STEP = 40;
+
+/**
+ * Ctrl/⌘-wheel (and a trackpad's pinch, which arrives as one) over `ref` steps the zoom, by `onStep`'s
+ * delta, instead of zooming the whole page. Added by hand: React's wheel handler is passive, and a
+ * passive one can't stop the browser's own zoom.
+ */
+export function useWheelZoom(ref: RefObject<HTMLElement | null>, onStep: (delta: number) => void) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let travel = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      travel += e.deltaY;
+      const steps = Math.trunc(travel / WHEEL_ZOOM_STEP);
+      if (steps === 0) return;
+      travel -= steps * WHEEL_ZOOM_STEP;
+      onStep(-steps);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [ref, onStep]);
+}
+
 /**
  * Reading-width stops for text previews: `null` fills the viewer (the default), the numbers cap the
  * content and center it, so a full-page preview on a wide screen gets symmetric left/right margins

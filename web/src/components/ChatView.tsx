@@ -26,7 +26,7 @@ import { Markdown } from "./Markdown";
 import { ChatQuestion, parseQuestions } from "./ChatQuestion";
 import { ChatPlan, parsePlan } from "./ChatPlan";
 import { ChatSideQuestion } from "./ChatSideQuestion";
-import { usePersistentZoom, ZoomControls, ZOOM_LEVELS } from "./ZoomControls";
+import { steppedZoom, usePersistentZoom, useWheelZoom, ZoomControls, zoomKey } from "./ZoomControls";
 import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
 import { SelectionActions, type SelectionAction } from "./SelectionActions";
@@ -105,9 +105,6 @@ function askedText(i: ChatItem): string {
 const QUESTION_KEY_GAP_MS = 150;
 
 // The find key: ⌘F on a Mac, where Ctrl+F moves the caret in the message box; Ctrl+F elsewhere.
-
-// Ctrl-wheel travel per zoom step, as in the terminal: a mouse notch steps at once, a pinch ramps.
-const WHEEL_ZOOM_STEP = 40;
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() || "image";
 
@@ -465,13 +462,7 @@ export function ChatView({
   // ---- Zoom: the buttons, Ctrl/⌘ with + - 0, and Ctrl/⌘-wheel, the keys the terminal answers to ----
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
-  const stepZoom = useCallback(
-    (delta: number) => {
-      const i = ZOOM_LEVELS.indexOf(zoomRef.current) + delta;
-      setZoom(ZOOM_LEVELS[Math.max(0, Math.min(ZOOM_LEVELS.length - 1, i))]);
-    },
-    [setZoom]
-  );
+  const stepZoom = useCallback((delta: number) => setZoom(steppedZoom(zoomRef.current, delta)), [setZoom]);
   // Only while the chat has focus — the browser's own zoom, which takes the whole app with it, is what
   // these keys do anywhere else. Its find, too.
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -488,35 +479,13 @@ export function ChatView({
       find.start();
       return;
     }
-    const delta =
-      e.key === "+" || e.key === "=" || e.code === "Equal" || e.code === "NumpadAdd"
-        ? 1
-        : e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract"
-          ? -1
-          : 0;
-    const reset = e.key === "0" || e.code === "Digit0" || e.code === "Numpad0";
-    if (!delta && !reset) return;
+    const delta = zoomKey(e);
+    if (delta === null) return;
     e.preventDefault();
-    if (reset) setZoom(1);
+    if (delta === 0) setZoom(1);
     else stepZoom(delta);
   };
-  // React's wheel handler is passive, and a passive one can't stop the browser zooming the page.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    let travel = 0;
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      travel += e.deltaY;
-      const steps = Math.trunc(travel / WHEEL_ZOOM_STEP);
-      if (steps === 0) return;
-      travel -= steps * WHEEL_ZOOM_STEP;
-      stepZoom(-steps);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [stepZoom]);
+  useWheelZoom(scrollRef, stepZoom);
 
   const waiting = activity === "waiting";
   // A question Claude is waiting on: the newest thing in the conversation is its AskUserQuestion, with no

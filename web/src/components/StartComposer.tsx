@@ -30,6 +30,7 @@ import { NodePicker, type LaunchNode } from "./NodePicker";
 import { FolderPicker } from "./FolderPicker";
 import { ProjectGlyph } from "./ProjectGlyph";
 import { SlashSuggestions, SlashTextarea, useSlashInput } from "./SlashCommands";
+import { steppedZoom, usePersistentZoom, useWheelZoom, ZoomControls, zoomKey } from "./ZoomControls";
 
 /**
  * Where a session started from here runs: a project (and, optionally, one of its groups), or the default
@@ -122,6 +123,14 @@ export function StartComposer({
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
+  // The chats' own zoom, shared with them: what is written here is the size the session's chat shows it.
+  // The buttons, Ctrl/⌘ with + - 0 while something here has focus, and Ctrl/⌘-wheel, as in a chat.
+  const [zoom, setZoom] = usePersistentZoom("chat");
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const stepZoom = useCallback((delta: number) => setZoom(steppedZoom(zoomRef.current, delta)), [setZoom]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useWheelZoom(rootRef, stepZoom);
 
   // Another node is another set of projects, and its own remembered place.
   useEffect(() => {
@@ -288,8 +297,31 @@ export function StartComposer({
   const folderRef = useDismissable(folderOpen, () => setFolderOpen(false));
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
-      <div className="flex w-full max-w-3xl flex-col gap-4">
+    <div
+      ref={rootRef}
+      className="group relative flex flex-1 flex-col items-center overflow-y-auto px-4 py-8"
+      onKeyDown={(e) => {
+        const delta = zoomKey(e);
+        if (delta === null) return;
+        e.preventDefault();
+        if (delta === 0) setZoom(1);
+        else stepZoom(delta);
+      }}
+    >
+      {/* In the corner, as a chat's: shown on hover, and pinned open once zoomed, since a size that isn't
+          the default should say so and offer the way back. */}
+      <ZoomControls
+        zoom={zoom}
+        onChange={setZoom}
+        className={cn(
+          "right-3 top-3 transition-opacity",
+          zoom === 1 && "opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
+        )}
+      />
+      {/* CSS zoom, as the chat's conversation: the text, the box and its chips grow together. Centred by its
+          margins rather than the column's justify-center, which, once it is taller than the window (zoomed in
+          on a short screen), would push its top out of reach above the scroll. */}
+      <div className="my-auto flex w-full max-w-3xl flex-col gap-4" style={{ zoom }}>
         <div className="flex flex-col items-center gap-2 text-center">
           <img src={logo} alt="" className="size-12 object-contain" />
           <h2 className="text-lg font-semibold">What should Claude work on?</h2>
