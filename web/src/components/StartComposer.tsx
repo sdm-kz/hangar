@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -140,6 +140,17 @@ export function StartComposer({
   const stepZoom = useCallback((delta: number) => setZoom(steppedZoom(zoomRef.current, delta)), [setZoom]);
   const rootRef = useRef<HTMLDivElement>(null);
   useWheelZoom(rootRef, stepZoom);
+
+  // Grow with what is written, from its three rows up to two fifths of the window, past which it scrolls.
+  // The cap is divided by the zoom, since the box's own pixels are the zoomed column's.
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    el.style.height = "auto"; // back to its three rows, so a shorter text shrinks it again
+    // scrollHeight leaves out the border, which a border-box height includes (see GrowingTextarea).
+    const full = el.scrollHeight + el.offsetHeight - el.clientHeight;
+    el.style.height = `${Math.min(full, Math.round((window.innerHeight * 0.4) / zoom))}px`;
+  }, [text, zoom]);
 
   // Another node is another set of projects, and its own remembered place.
   useEffect(() => {
@@ -406,7 +417,7 @@ export function StartComposer({
               aria-label="First message for a new session"
               data-start-composer
               {...slash.inputProps}
-              className="max-h-64 min-h-16 resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 shadow-none focus-visible:ring-0"
+              className="min-h-16 resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 shadow-none focus-visible:ring-0"
               onChange={(e) => {
                 setText(e.target.value);
                 slash.track(e.target);
