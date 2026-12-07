@@ -1615,6 +1615,8 @@ public sealed class SessionManager : IDisposable
             _sessionUi.Rekey(SessionUiStore.SessionKey(sessionId), claudeSessionId);
             // And for a virtual folder it was dropped into in those same first seconds.
             _projects.Rekey(ProjectStore.SessionKey(sessionId), claudeSessionId);
+            // And for notes taken before Claude had said which conversation this is.
+            SessionNoteStore.Rekey(s.WorkingDirectory, SessionNoteStore.KeyFor(sessionId, null), claudeSessionId);
 
             // A /clear starts a new conversation in the same terminal (so does a /resume of another
             // one): still the same row, in the same folder, pinned and laid out as it was. What was kept
@@ -1627,6 +1629,9 @@ public sealed class SessionManager : IDisposable
                 _activityPaused.Rekey(left, claudeSessionId);
                 _sessionUi.Rekey(left, claudeSessionId);
                 _projects.Rekey(left, claudeSessionId);
+                // Onto a conversation with no notes of its own only (a /clear): one moved on to with a
+                // /resume has its own, and the ones left keep theirs, for whoever opens that one again.
+                SessionNoteStore.Rekey(s.WorkingDirectory, left, claudeSessionId, merge: false);
                 _log.LogInformation("Session {Id} moved on to conversation {New} from {Old}", sessionId, claudeSessionId, left);
             }
         }
@@ -1669,6 +1674,10 @@ public sealed class SessionManager : IDisposable
             // The reopened session has a brand-new id, so anything forked from the old one would be
             // orphaned. Move those links over to the replacement.
             Reparent(id, info.Id);
+            // Notes taken under the old id, the conversation never having been named, follow it too.
+            if (p.ClaudeSessionId is null)
+                SessionNoteStore.Rekey(p.WorkingDirectory, SessionNoteStore.KeyFor(id, null),
+                    SessionNoteStore.KeyFor(info.Id, info.ClaudeSessionId));
             return info;
         }
         catch

@@ -143,6 +143,26 @@ screenshot is this session as a chat):
   `.hangar/marks/<conversation>.json`, so every device sees the same ones and a reopened session (which
   resumes the same conversation) still has them. A fork starts without any. They are yours alone: nothing
   of them is sent to Claude.
+- **Session notes** — a page of Markdown kept beside each session: what is left to do, what to ask about,
+  where the work was left. The notebook button in the session's header (or **Alt+M**, from anywhere in the
+  session, the terminal included) opens them as a **Notes** tab, which splits, moves and closes like any
+  other; closing it puts the notes away and keeps them. **Edit** writes them in an editor that highlights
+  the Markdown and wraps long lines; **Preview** shows them rendered, and a `- [ ]` task's box ticks it in
+  the text, so the notes double as the session's to-do list. They save as you type (the tab says when
+  they were last saved), and they are there on every device: a change made on another one shows up by
+  itself, and if it lands while you have edits of your own not saved yet, a bar says so and offers
+  **Load theirs** or **Keep mine** rather than either side losing what it wrote. The button is filled and
+  dotted when the session has notes, with their first lines in its tooltip, and the session's row in the
+  sessions list wears a notebook mark too (click it to open them). They outlive the process: a stopped
+  session's notes are as editable as a running one's, and its page shows them under **Reopen**, where the
+  work was left being the first thing worth reading there. They are kept per conversation on the
+  session's node, in `.hangar/notes/<conversation>.md` under its folder, so a reopen (which resumes the
+  conversation) finds them where they were and a `/clear` carries them on to the next conversation; the
+  `@` button in the tab copies the file's `@path`, to point Claude at them in a message. A session taken
+  out of the list keeps them for its **Recent** entry, whose notebook button (on hover, or always when it
+  has notes) reads and edits them in a dialog. The session search (Ctrl+Shift+F) finds sessions and
+  Recent entries by what their notes say too. Claude can read and write them as well, with
+  [`/hgr-note`](commands.md) — "note down what's left before I stop you".
 - **Side questions (`/btw`) in the chat** — Claude answers a `/btw` in an overlay on its screen and keeps
   both the question and the answer out of the transcript, so the chat would never show them. While the
   chat is open it watches the terminal underneath for that overlay: a card in the conversation, where the

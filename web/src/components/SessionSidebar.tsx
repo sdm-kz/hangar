@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Project, ProjectGroup, SessionInfo } from "@/types";
+import type { NotesIndex, Project, ProjectGroup, SessionInfo } from "@/types";
 import { sessionColor } from "@/lib/sessionColors";
 import { childLists, forkDescendants, forkTree, parentOf, type ForkNode } from "@/lib/sessionTree";
 import {
@@ -16,6 +16,8 @@ import {
 import { groupIcon } from "@/lib/groupIcons";
 import { NodeProvider, sessionKey, useApi } from "@/lib/node";
 import { openChatMarks } from "@/lib/chatMarks";
+import { openSessionNotes } from "@/lib/sessionNotes";
+import { NotesDialog } from "./NotesDialog";
 import type { PeerNode, SelfNode } from "@/lib/nodeStream";
 import { ProjectDialog } from "./ProjectDialog";
 import { GroupDialog } from "./GroupDialog";
@@ -84,6 +86,7 @@ import {
   Brain,
   Inbox,
   ListTodo,
+  NotebookPen,
   Play,
   Plus,
   Settings,
@@ -2785,6 +2788,25 @@ export function SessionSidebar({
                 in the colours of the activity marks -- green and pulsing while a command runs, green
                 once one has finished, red when it failed -- until the tab has been looked at. */}
             {shellMarks?.get(s.id) && editingId !== s.id && <ShellRowMark mark={shellMarks.get(s.id)!} />}
+            {/* The session has notes: their first lines in the tooltip, and a click opens them — a
+                closed session's included, whose notes are as editable as a running one's. */}
+            {s.notesPreview && editingId !== s.id && (
+              <button
+                type="button"
+                title={`Notes — click to open
+
+${s.notesPreview}`}
+                aria-label="Notes"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openSessionNotes(sessionKey(s.nodeId ?? null, s.id));
+                  onSelect(s.id);
+                }}
+                className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <NotebookPen className="size-3" />
+              </button>
+            )}
             {/* To-dos put on the conversation in the chat and not ticked off yet, beside the postponed
                 pool's counter for the same reason: something left to come back to, seen from the list.
                 Clicking it opens the session on its chat, with the list of them open. */}
@@ -4181,6 +4203,30 @@ function RecentList({
   folderDnd: ReturnType<typeof useFolderDrag>;
 }) {
   const dnd = useDragReorder(onReorder);
+  // The notes each entry's conversation left in its folder: a mark on its row, and a dialog to read and
+  // edit them without starting anything (lib/sessionNotes.ts). Read again whenever the list changes
+  // (a session taken out of the Sessions tab lands here with its notes) and after the dialog closes.
+  const api = useApi();
+  const [notesIndex, setNotesIndex] = useState<NotesIndex["conversations"]>([]);
+  const [notesTick, setNotesTick] = useState(0);
+  const [notesFor, setNotesFor] = useState<RecentSession | null>(null);
+  const recentsKey = recents.map((r) => `${r.workingDirectory}\n${r.claudeSessionId ?? ""}`).join("\n");
+  useEffect(() => {
+    let gone = false;
+    api
+      .getNotesIndex()
+      .then((x) => !gone && setNotesIndex(x.conversations ?? []))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [api, recentsKey, notesTick]);
+  const notePreview = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of notesIndex) if (n.preview) m.set(`${n.folder.toLowerCase()}\n${n.conversation}`, n.preview);
+    return (r: RecentSession) =>
+      r.claudeSessionId ? m.get(`${r.workingDirectory.toLowerCase()}\n${r.claudeSessionId}`) ?? null : null;
+  }, [notesIndex]);
 
   // `i` is the index in the flat `recents` list so drag-reorder is unaffected by grouping;
   // `showPath` is dropped in grouped mode where the folder is already in the header.
@@ -4224,6 +4270,25 @@ function RecentList({
           )}
           {r.command && <Terminal className="size-3 shrink-0 text-muted-foreground" aria-label="starting prompt" />}
         </span>
+        {/* Notes its conversation left: a mark when there are some, always there on hover to add some
+            — for an entry that knows its conversation, which is what the notes are kept under. */}
+        {r.claudeSessionId && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setNotesFor(r);
+            }}
+            title={notePreview(r) ? `Notes — click to open\n\n${notePreview(r)}` : "Add notes"}
+            aria-label="Notes"
+            className={cn(
+              "grid size-5 shrink-0 place-items-center rounded text-muted-foreground transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100",
+              !notePreview(r) && "opacity-0 group-hover:opacity-100"
+            )}
+          >
+            <NotebookPen className="size-3" />
+          </button>
+        )}
         {r.lastUsedAt && (
           <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{recentWhen(r.lastUsedAt)}</span>
         )}
@@ -4299,6 +4364,17 @@ function RecentList({
         )
       ) : (
         <div>{recents.map((r, i) => renderRow(r, i, true))}</div>
+      )}
+      {notesFor?.claudeSessionId && (
+        <NotesDialog
+          title={recentLabel(notesFor)}
+          folder={notesFor.workingDirectory}
+          conversation={notesFor.claudeSessionId}
+          onClose={() => {
+            setNotesFor(null);
+            setNotesTick((n) => n + 1);
+          }}
+        />
       )}
     </div>
   );

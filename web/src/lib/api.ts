@@ -51,6 +51,8 @@ import type {
   ClaudeCommandsStatus,
   WidgetDataAnswer,
   WidgetTypesAnswer,
+  NotesDoc,
+  NotesIndex,
 } from "@/types";
 import type { Recents, RecentSession } from "@/lib/recentSessions";
 import type { ChatImageRef } from "@/lib/chat";
@@ -538,6 +540,32 @@ function createApi(base: string) {
     },
     putComposeDraft(sessionId: string, body: string | null): Promise<void> {
       return request(`/api/sessions/${sessionId}/compose-draft`, { method: "PUT", body: body ?? "null" });
+    },
+    // ---- The session's notes (.hangar/notes/<conversation>.md; see lib/sessionNotes.ts) ----
+    // Read and written whole. A write names the revision it was made against: one written past since
+    // (another device, Claude) is refused with a 409 whose body is what is there now.
+    getNotes(sessionId: string): Promise<NotesDoc> {
+      return request(`/api/sessions/${sessionId}/notes`);
+    },
+    putNotes(sessionId: string, text: string, baseRev: number | null): Promise<{ rev: number }> {
+      return request(`/api/sessions/${sessionId}/notes`, {
+        method: "PUT",
+        body: JSON.stringify({ text, baseRev }),
+      });
+    },
+    // The same for a conversation no listed session holds — a Recent entry's — by its folder.
+    getConversationNotes(folder: string, conversation: string): Promise<NotesDoc> {
+      return request(`/api/notes/conversation?${new URLSearchParams({ folder, conversation })}`);
+    },
+    putConversationNotes(folder: string, conversation: string, text: string, baseRev: number | null): Promise<{ rev: number }> {
+      return request(`/api/notes/conversation?${new URLSearchParams({ folder, conversation })}`, {
+        method: "PUT",
+        body: JSON.stringify({ text, baseRev }),
+      });
+    },
+    // Every note in the listed sessions' and the Recent entries' folders, for the search and the Recent tab.
+    getNotesIndex(): Promise<NotesIndex> {
+      return request(`/api/notes`);
     },
     // Auto-send on/off. The server does the sending, and reports the flag back on the session list.
     setPostponedAuto(sessionId: string, enabled: boolean): Promise<void> {

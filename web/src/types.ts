@@ -136,6 +136,11 @@ export interface SessionInfo {
   // (lib/composeDraft.ts). A change made on another device moves it, which is the cue to re-read the
   // draft. Optional only because a server that predates it sends nothing, which reads as none.
   composeDraftRev?: number;
+  // When the session's notes were last written (Unix ms), 0 or absent when it has none
+  // (lib/sessionNotes.ts): a change made elsewhere — another device, Claude through the self API —
+  // moves it, which is the cue to re-read them. And their first few lines, for the row's mark.
+  notesRev?: number;
+  notesPreview?: string | null;
   // To-dos put on the conversation in the chat and not ticked off yet (lib/chatMarks.ts). Optional only
   // because a server that predates them sends nothing, which reads as none.
   openTodoCount?: number;
@@ -1014,4 +1019,19 @@ export interface WidgetDataAnswer {
   missingSecrets?: string[];
   needsParams?: boolean;
   durationMs?: number | null;
+}
+
+/** A session's notes as the server keeps them: the text ("" when none), its revision (0 when none), and its path in the folder. */
+export interface NotesDoc {
+  text: string;
+  rev: number;
+  path?: string;
+}
+
+/** Every note kept in the listed sessions' and the Recent entries' folders (GET /api/notes). */
+export interface NotesIndex {
+  /** A listed session's notes, by session id. */
+  sessions: { id: string; text: string }[];
+  /** Notes kept under a conversation, by folder — how a Recent entry finds its own. */
+  conversations: { folder: string; conversation: string; rev: number; preview: string | null; text: string }[];
 }

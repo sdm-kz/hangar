@@ -42,6 +42,7 @@ import {
   groupsOf,
   linkRef,
   moveRef,
+  NOTES,
   paneArg,
   paneKind,
   placeRef,
@@ -80,11 +81,14 @@ import { PostponedPool } from "./PostponedPool";
 import { HeadingActivityMark, type Activity } from "./ActivityMark";
 import { shellMark, shellMarkLabel, useShownShellsSeen, type ShellActivity } from "@/lib/shellActivity";
 import { RenameField } from "./RenameField";
+import { Markdown } from "./Markdown";
 import { PaneGroups, type DropZone, type PaneTab } from "./PaneGroups";
 import { GroupAddMenu } from "./GroupAddMenu";
 import { LayoutMenu } from "./LayoutMenu";
 import { WidgetDialog } from "./WidgetDialog";
 import { WidgetBody, WidgetLabel, WidgetPopover } from "./WidgetPane";
+import { NotesEditor } from "./NotesEditor";
+import { onOpenSessionNotes, sessionNotesSource, takeNotesRequest, useNotesDoc } from "@/lib/sessionNotes";
 import { Button } from "@/components/ui/button";
 import { Badge, badgeVariants } from "@/components/ui/badge";
 import {
@@ -115,6 +119,7 @@ import {
   Menu,
   MessageSquare,
   MoreVertical,
+  NotebookPen,
   Pencil,
   Play,
   Radio,
@@ -237,15 +242,20 @@ function toWorkingDirRelative(workingDir: string, abs: string): string | null {
  */
 function ClosedTerminal({
   session,
+  notes,
   onReopen,
   onReopenWithOptions,
+  onEditNotes,
 }: {
   session: SessionInfo;
+  /** The session's notes as they stand: where the work was left is the first thing worth seeing here. */
+  notes: string;
   onReopen: () => void;
   onReopenWithOptions?: () => void;
+  onEditNotes: () => void;
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+    <div className="flex h-full flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
       <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
         <TerminalSquare className="size-6" />
       </div>
@@ -285,7 +295,55 @@ function ClosedTerminal({
           </>
         )}
       </p>
+      {/* The notes, still editable while nothing runs: where the work was left, read before deciding
+          whether to pick it up again. */}
+      {notes.trim() ? (
+        <div className="w-full max-w-md rounded-md border text-left">
+          <div className="flex h-8 items-center gap-1.5 border-b px-3 text-xs font-medium">
+            <NotebookPen className="size-3.5 text-muted-foreground" />
+            Notes
+            <button
+              type="button"
+              onClick={onEditNotes}
+              className="ml-auto rounded px-1.5 py-0.5 font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              Edit
+            </button>
+          </div>
+          <div className="prose prose-sm max-h-64 max-w-none overflow-auto break-words px-3 py-2 dark:prose-invert prose-pre:bg-muted prose-pre:text-foreground">
+            <Markdown text={notes} />
+          </div>
+        </div>
+      ) : (
+        <Button variant="ghost" size="sm" onClick={onEditNotes} className="gap-1.5 text-muted-foreground">
+          <NotebookPen className="size-4" />
+          Add notes
+        </Button>
+      )}
     </div>
+  );
+}
+
+/**
+ * The header's way to the session's notes: an outline when there are none, filled and dotted when there
+ * are, their first lines in the tooltip.
+ */
+function NotesButton({ has, preview, onClick }: { has: boolean; preview: string | null; onClick: () => void }) {
+  const title = has && preview ? `Notes (Alt+M)\n\n${preview}` : has ? "Notes (Alt+M)" : "Add notes to this session (Alt+M)";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={has ? "Notes" : "Add notes"}
+      className={cn(
+        "relative grid size-7 place-items-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+        has ? "text-foreground" : "text-muted-foreground"
+      )}
+    >
+      <NotebookPen className={cn("size-4", has && "fill-amber-400/30")} />
+      {has && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" />}
+    </button>
   );
 }
 
@@ -463,6 +521,32 @@ export function SessionView({
   const [remoteDialog, setRemoteDialog] = useState(false);
   const remoteTarget = useRef<string | null>(null);
 
+  // The session's notes (lib/sessionNotes.ts): read here once, whether their tab is open or not, so the
+  // header's button and the closed session's placeholder say what they hold. Whether the tab is open
+  // lives in the UI bag, like the links, so it follows the session to the user's other devices.
+  const notesSource = useMemo(() => sessionNotesSource(api, session.id, uiKey), [api, session.id, uiKey]);
+  const notes = useNotesDoc(notesSource, session.notesRev ?? 0);
+  const [notesOpen, setNotesOpenState] = useState(() => !!loadSessionUi(uiKey).notes);
+  const setNotesOpen = useCallback(
+    (open: boolean) => {
+      setNotesOpenState(open);
+      saveSessionUi(uiKey, { notes: open });
+    },
+    [uiKey]
+  );
+  useEffect(() => {
+    setNotesOpenState(!!loadSessionUi(uiKey).notes);
+    return subscribeSessionUi(uiKey, () => setNotesOpenState(!!loadSessionUi(uiKey).notes));
+  }, [uiKey]);
+  const hasNotes = notes.status === "loading" ? !!session.notesRev : notes.text.trim() !== "";
+  // A reopen mints a new session id and forgets this one, so notes still waiting for the debounce would be
+  // saved against an id that no longer answers: they go first, then the session is reopened.
+  const reopen = useCallback(() => void notes.flush().finally(onReopen), [notes.flush, onReopen]);
+  const reopenWithOptions = useMemo(
+    () => (onReopenWithOptions ? () => void notes.flush().finally(onReopenWithOptions) : undefined),
+    [notes.flush, onReopenWithOptions]
+  );
+
   // Widgets (docs/design/widgets.md): the instances open here live in the UI bag like the links; the
   // types they are instances of come from the server, read again whenever one is written anywhere.
   // A tab or a tab-strip button is a tab in the layout; a header widget is a chip above it.
@@ -486,6 +570,7 @@ export function SessionView({
     () => [
       CLAUDE,
       FILES,
+      ...(notesOpen ? [NOTES] : []),
       ...pulls.pulls.map((p) => pullRef(pullKey(p))),
       ...fileTabs.tabs.map((t) => fileRef(t.path)),
       ...shells.shells.map((s) => shellRef(s.id)),
@@ -493,7 +578,7 @@ export function SessionView({
       ...remotes.remotes.map((r) => remoteRef(r.id)),
       ...widgets.instances.filter((w) => w.placement !== "header").map((w) => widgetRef(w.id)),
     ],
-    [pulls.pulls, fileTabs.tabs, shells.shells, links.links, remotes.remotes, widgets.instances]
+    [notesOpen, pulls.pulls, fileTabs.tabs, shells.shells, links.links, remotes.remotes, widgets.instances]
   );
 
   const { layout, update, current, seedTick, seeded } = useSessionLayout(uiKey, () =>
@@ -865,7 +950,11 @@ ${text}` : text });
       const arg = paneArg(ref);
       const kind = paneKind(ref);
       if (kind === "file") void fileTabs.close(arg);
-      else if (kind === "shell") void shells.close(arg);
+      else if (kind === "notes") {
+        // Closing the tab keeps the notes: it only puts them away, saving what was still waiting.
+        void notes.flush();
+        setNotesOpen(false);
+      } else if (kind === "shell") void shells.close(arg);
       else if (kind === "link") links.remove(arg);
       else if (kind === "pull") pulls.close(arg);
       else if (kind === "widget") widgets.remove(arg);
@@ -879,8 +968,41 @@ ${text}` : text });
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fileTabs.close, shells.close, links.remove, pulls.close, remotes.remove, widgets.remove]
+    [fileTabs.close, shells.close, links.remove, pulls.close, remotes.remove, widgets.remove, notes.flush, setNotesOpen]
   );
+
+  /**
+   * Show the notes: their tab brought forward where it is, or opened in the focused group — in front,
+   * with the editor focused, as the header's button and Alt+M both want.
+   */
+  const openNotes = useCallback(() => {
+    const l = current();
+    if (groupOf(l, NOTES)) update((x) => revealRef(x, NOTES));
+    else {
+      expect("notes", l.active);
+      setNotesOpen(true);
+    }
+    // Once the tab is drawn: the editor is not there to focus before.
+    window.setTimeout(() => {
+      document.querySelector<HTMLTextAreaElement>("[data-notes-pane] textarea")?.focus();
+    }, 50);
+  }, [current, update, expect, setNotesOpen]);
+
+  // Alt+M (⌥M): the session's notes ("memo"), from anywhere in the session, the terminal included. By
+  // the key's place, so a layout that types something else there (or ⌥M's µ on a Mac) has it too.
+  const openNotesRef = useRef(openNotes);
+  openNotesRef.current = openNotes;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "KeyM" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openNotesRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   /** A tab dropped on a group: its middle to move there, an edge to split it off beside it. */
   const dropTab = useCallback(
@@ -933,6 +1055,14 @@ ${text}` : text });
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
+
+  // The notes' mark on the session's row asked for them: now, or as this view comes up for it.
+  useEffect(() => {
+    if (takeNotesRequest(uiKey)) openNotesRef.current();
+    return onOpenSessionNotes((key) => {
+      if (key === uiKey && takeNotesRequest(key)) openNotesRef.current();
+    });
+  }, [uiKey]);
 
   // Opening from a group's "+": the new tab is expected there, or in a new group on its right.
   const openShell = useCallback(
@@ -1258,6 +1388,23 @@ ${text}` : text });
           title: "The session's files, and its git changes",
           closable: false,
         };
+      case "notes":
+        return {
+          icon: <NotebookPen className="size-4 shrink-0" />,
+          label: (
+            <>
+              {label("Notes")}
+              {(notes.status === "unsaved" || notes.status === "saving") && (
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
+              )}
+              {(notes.status === "conflict" || notes.status === "error") && (
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+              )}
+            </>
+          ),
+          title: "The session's notes (Alt+M) — closing the tab keeps them",
+          closable: true,
+        };
       case "file": {
         const t = fileTabs.tabs.find((x) => x.path === arg);
         if (!t) return null;
@@ -1376,7 +1523,13 @@ ${text}` : text });
                   against nothing and leave a black rectangle that looks like a terminal failing.
                   What goes there instead says what happened and offers the one way out of it. */}
               {closed ? (
-                <ClosedTerminal session={session} onReopen={onReopen} onReopenWithOptions={onReopenWithOptions} />
+                <ClosedTerminal
+                  session={session}
+                  notes={notes.text}
+                  onReopen={reopen}
+                  onReopenWithOptions={reopenWithOptions}
+                  onEditNotes={openNotes}
+                />
               ) : (
                 <TerminalPane
                   key={session.id}
@@ -1411,8 +1564,8 @@ ${text}` : text });
                       terminalRef={terminalRef}
                       onShowTerminal={() => setChatMode(false)}
                       poolSlot={setPoolSlot}
-                      onReopen={closed ? onReopen : undefined}
-                      onReopenWithOptions={closed ? onReopenWithOptions : undefined}
+                      onReopen={closed ? reopen : undefined}
+                      onReopenWithOptions={closed ? reopenWithOptions : undefined}
                     />
                   </ShellRunContext.Provider>
                 </div>
@@ -1450,6 +1603,14 @@ ${text}` : text });
               onToChat={textToChat}
               closed={closed}
             />
+          </div>
+        );
+      case "notes":
+        // Kept once shown, like the explorer: the editor keeps its caret and scroll behind other tabs.
+        if (!kept(ref)) return null;
+        return (
+          <div data-notes-pane className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <NotesEditor doc={notes} folder={session.workingDirectory} />
           </div>
         );
       case "file":
@@ -1655,9 +1816,10 @@ ${text}` : text });
           </div>
 
           {/* Header widgets: a chip each, its badge on it, opening the view in a popover. At every
-              width, unlike the cluster beside it — on a phone a chip is its icon and badge. */}
-          {widgets.instances.some((w) => w.placement === "header") && (
-            <div className="ml-auto flex shrink-0 items-center gap-1">
+              width, unlike the cluster beside it — on a phone a chip is its icon and badge. The notes'
+              button leads them, at every width too: a closed session's notes are edited from here. */}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <NotesButton has={hasNotes} preview={session.notesPreview ?? null} onClick={openNotes} />
               {widgets.instances
                 .filter((w) => w.placement === "header")
                 .map((w) => {
@@ -1683,13 +1845,12 @@ ${text}` : text });
                     </button>
                   );
                 })}
-            </div>
-          )}
+          </div>
           {/* Right side of the title row: info popup · RC badge · actions — desktop only; the phone
               gets the same set through the "⋯" menu below. No uptime: the right-hand cluster does not
               shrink, so every pixel it holds is taken off the branch and the folder opposite, and
               uptime is a number for the info popup, not the header. */}
-          <div className="ml-auto hidden shrink-0 items-center gap-2 md:flex">
+          <div className="hidden shrink-0 items-center gap-2 md:flex">
               {/* The pane's arrangement: presets, and the keys that split and move between groups. */}
               <LayoutMenu groups={groups.length} onPick={(preset) => update((l) => applyPreset(l, preset))} />
               <SessionInfoPopover session={session} />
@@ -1739,7 +1900,7 @@ ${text}` : text });
                   variant="outline"
                   size="icon"
                   className="size-[30px]"
-                  onClick={onReopen}
+                  onClick={reopen}
                   title="Reopen this session — relaunch Claude and resume the conversation"
                 >
                   <RotateCcw className="size-4" />
@@ -1762,7 +1923,7 @@ ${text}` : text });
             session={session}
             onFork={() => onFork(session)}
             onStop={stop}
-            onReopen={onReopen}
+            onReopen={reopen}
             stopping={stopping}
           />
         </div>

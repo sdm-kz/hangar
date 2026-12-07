@@ -159,4 +159,15 @@ public sealed record SessionInfo(
     /// when there is none (<c>ComposeDraftStore</c>). Only the time rides the list, as
     /// <see cref="UiRev"/> does: a browser holding an older one re-reads the draft.
     /// </summary>
-    long ComposeDraftRev = 0);
+    long ComposeDraftRev = 0,
+    /// <summary>
+    /// When this session's notes were last written (Unix ms), or 0 when it has none
+    /// (<c>SessionNoteStore</c>). As <see cref="ComposeDraftRev"/>: a browser holding older notes
+    /// re-reads them, and one with unsaved edits of its own is told they changed underneath it.
+    /// </summary>
+    long NotesRev = 0,
+    /// <summary>
+    /// The first few lines of this session's notes, for the mark on its row and that mark's tooltip;
+    /// null when it has none.
+    /// </summary>
+    string? NotesPreview = null);

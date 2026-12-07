@@ -128,8 +128,8 @@ kept in `auth.json`, not regenerated per app run, because a session's environmen
 All of them answer `401` when the headers are missing or wrong.
 
 Hangar installs a [slash command](commands.md) for each of these (`/hgr-rename-session`, `/hgr-notify`,
-`/hgr-open-file`, `/hgr-open-pr`, `/hgr-close-session`), so a session can use them without being told
-the calls.
+`/hgr-note`, `/hgr-open-file`, `/hgr-open-pr`, `/hgr-close-session`), so a session can use them without
+being told the calls.
 
 ### Rename: `POST /api/self/name`
 
@@ -171,6 +171,39 @@ when the id names no session, and `429` after six notifications from the same se
 minute (or twenty from all of them). To be told when something you leave running in the background ends, chain the call after
 it, so it fires whether or not Claude is around to notice:
 `./bench.sh; curl … -d "{\"message\":\"bench exited $?\"}"`.
+
+### Notes: `GET` / `POST /api/self/notes`
+
+The session's notes — the page of Markdown in its **Notes** tab — read or written by the session itself:
+"note down what is left before I stop you". `GET` answers with the text (`""` when there is none), its
+revision and the file it is kept in, relative to the session's folder:
+
+```bash
+curl -s "$HANGAR_URL/api/self/notes" -H "X-Session-Id: $HANGAR_SESSION_ID" -H "X-Hook-Token: $HANGAR_HOOK_TOKEN"
+# {"text":"## Left off\n- [ ] phone layout\n","rev":1765090000000,"path":".hangar/notes/<conversation>.md"}
+```
+
+`POST` adds to them (`"mode":"append"`, the default: after what is there, a blank line between) or
+rewrites them (`"mode":"replace"`; an empty text forgets them):
+
+```bash
+curl -s -X POST "$HANGAR_URL/api/self/notes" \
+  -H "X-Session-Id: $HANGAR_SESSION_ID" \
+  -H "X-Hook-Token: $HANGAR_HOOK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"- [ ] retry policy on the peer proxy"}'
+# {"id":"664d6618…","mode":"append","rev":1765090012345,"path":".hangar/notes/<conversation>.md"}
+```
+
+Responses are `200`, `400` for an empty text to append, an unknown mode or more than 256 K characters,
+and `404` when the id names no session. A closed session's notes answer too. Every browser showing the
+notes picks the change up through `notesRev` on the session list; one with edits of its own not saved
+yet is told the notes changed underneath it and offered which to keep.
+
+The browser's own side is `GET` / `PUT /api/sessions/{id}/notes`, with `{"text":…,"baseRev":…}`: a write
+made against a revision something else has written past since answers `409` with what is there now. `GET`
+/ `PUT /api/notes/conversation?folder=…&conversation=…` do the same for a Recent entry's conversation, and
+`GET /api/notes` lists every note in the listed sessions' and Recent entries' folders, for the search.
 
 ### Open files: `POST /api/self/open`
 

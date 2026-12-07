@@ -218,40 +218,52 @@ public sealed class ClaudeSession : IDisposable
     }
 
     /// <summary>Render a persisted entry as a <see cref="SessionState.Restorable"/> snapshot for the UI.</summary>
-    public static SessionInfo RestorableInfo(PersistedSession p) => new(
-        p.Id, p.Name, p.WorkingDirectory, p.RemoteControl, p.Model, p.PermissionMode,
-        SessionState.Restorable, ProcessId: 0, p.CreatedAt, Color: p.Color,
-        ResumeExact: p.ClaudeSessionId is not null,
-        PostponedCount: PostponedStore.Count(p.WorkingDirectory, p.Id),
-        OpenTodoCount: ChatMarkStore.OpenTodos(p.WorkingDirectory, p.ClaudeSessionId),
-        ComposeDraftRev: ComposeDraftStore.Revision(p.WorkingDirectory, p.Id),
-        ClaudeSessionId: p.ClaudeSessionId,
-        CanFork: p.ClaudeSessionId is not null,
-        ParentSessionId: p.ParentSessionId,
-        ParentName: p.ParentName,
-        NestedUnderId: p.NestedUnderId);
+    public static SessionInfo RestorableInfo(PersistedSession p)
+    {
+        var (notesRev, notesPreview) = SessionNoteStore.Summary(p.WorkingDirectory, SessionNoteStore.KeyFor(p.Id, p.ClaudeSessionId));
+        return new(
+            p.Id, p.Name, p.WorkingDirectory, p.RemoteControl, p.Model, p.PermissionMode,
+            SessionState.Restorable, ProcessId: 0, p.CreatedAt, Color: p.Color,
+            ResumeExact: p.ClaudeSessionId is not null,
+            PostponedCount: PostponedStore.Count(p.WorkingDirectory, p.Id),
+            OpenTodoCount: ChatMarkStore.OpenTodos(p.WorkingDirectory, p.ClaudeSessionId),
+            ComposeDraftRev: ComposeDraftStore.Revision(p.WorkingDirectory, p.Id),
+            NotesRev: notesRev,
+            NotesPreview: notesPreview,
+            ClaudeSessionId: p.ClaudeSessionId,
+            CanFork: p.ClaudeSessionId is not null,
+            ParentSessionId: p.ParentSessionId,
+            ParentName: p.ParentName,
+            NestedUnderId: p.NestedUnderId);
+    }
 
     /// <summary>
     /// Snapshot for the UI. <paramref name="claudeSessionId"/> is the conversation id the manager holds
     /// for this session (from hooks, or the id it resumed with) — passed in because only the manager
     /// sees the hook store, and it's what decides whether the session can be forked.
     /// </summary>
-    public SessionInfo ToInfo(string? claudeSessionId = null) => new(
-        Id, Name, WorkingDirectory, RemoteControl, Model, PermissionMode, State, ProcessId, CreatedAt,
-        RemoteUrl: _terminal?.RemoteUrl,
-        Color: Color,
-        PostponedCount: PostponedStore.Count(WorkingDirectory, Id),
-        // Only while it runs: a session that exited by itself has nothing left to send into, and the
-        // marker it leaves behind must not paint a queue as running.
-        PostponedAutoSend: State == SessionState.Running && PostponedStore.IsAutoSend(WorkingDirectory, Id),
-        OpenTodoCount: ChatMarkStore.OpenTodos(WorkingDirectory, claudeSessionId ?? OwnConversationId),
-        ComposeDraftRev: ComposeDraftStore.Revision(WorkingDirectory, Id),
-        ClaudeSessionId: claudeSessionId ?? OwnConversationId,
-        CanFork: (claudeSessionId ?? OwnConversationId) is not null,
-        ParentSessionId: ParentSessionId,
-        ParentName: ParentName,
-        Adopted: Adopted,
-        NestedUnderId: NestedUnderId);
+    public SessionInfo ToInfo(string? claudeSessionId = null)
+    {
+        var (notesRev, notesPreview) = SessionNoteStore.Summary(WorkingDirectory, SessionNoteStore.KeyFor(Id, claudeSessionId ?? OwnConversationId));
+        return new(
+            Id, Name, WorkingDirectory, RemoteControl, Model, PermissionMode, State, ProcessId, CreatedAt,
+            RemoteUrl: _terminal?.RemoteUrl,
+            Color: Color,
+            PostponedCount: PostponedStore.Count(WorkingDirectory, Id),
+            // Only while it runs: a session that exited by itself has nothing left to send into, and the
+            // marker it leaves behind must not paint a queue as running.
+            PostponedAutoSend: State == SessionState.Running && PostponedStore.IsAutoSend(WorkingDirectory, Id),
+            OpenTodoCount: ChatMarkStore.OpenTodos(WorkingDirectory, claudeSessionId ?? OwnConversationId),
+            ComposeDraftRev: ComposeDraftStore.Revision(WorkingDirectory, Id),
+            NotesRev: notesRev,
+            NotesPreview: notesPreview,
+            ClaudeSessionId: claudeSessionId ?? OwnConversationId,
+            CanFork: (claudeSessionId ?? OwnConversationId) is not null,
+            ParentSessionId: ParentSessionId,
+            ParentName: ParentName,
+            Adopted: Adopted,
+            NestedUnderId: NestedUnderId);
+    }
 
     public PersistedSession ToPersisted() => new(
         Id, Name, WorkingDirectory, RemoteControl, Model, InitialPrompt, PermissionMode, ProcessId, _processStartTicks, CreatedAt, Color,

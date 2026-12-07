@@ -84,6 +84,13 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         keywords: ["toggle", "view", "mode"],
       },
       {
+        id: "notes",
+        keys: [["alt", "M"]],
+        does: "Open the session's notes",
+        note: "In a session, the terminal included",
+        keywords: ["memo", "notepad", "todo", "write"],
+      },
+      {
         id: "new-session",
         keys: [["alt", "N"]],
         does: "Start a new session",

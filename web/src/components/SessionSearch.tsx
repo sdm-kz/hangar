@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ClaudeConversation, Project, SessionInfo } from "@/types";
+import type { ClaudeConversation, NotesIndex, Project, SessionInfo } from "@/types";
 import { recentLabel, recentWhen, type RecentSession } from "@/lib/recentSessions";
 import { sessionColor } from "@/lib/sessionColors";
 import { apiForKey, splitSessionKey, useApi } from "@/lib/node";
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ProjectGlyph } from "@/components/ProjectGlyph";
 import { cn } from "@/lib/utils";
-import { GitBranch, History, Radio, Search, Terminal } from "lucide-react";
+import { GitBranch, History, NotebookPen, Radio, Search, Terminal } from "lucide-react";
 
 /** Split a query into lowercase terms; every term must match somewhere for a row to be a hit. */
 function tokenize(query: string): string[] {
@@ -259,10 +259,10 @@ const SessionRow = memo(function SessionRow({
   /** When its conversation last had a message; null when unknown (yet). */
   lastUsed: string | null;
   /**
-   * The line of its conversation (name or prompt) that the query matched, when the fields above don't
-   * explain the hit on their own; null otherwise.
+   * The line of its conversation (name or prompt), or of its notes, that the query matched, when the
+   * fields above don't explain the hit on their own; null otherwise.
    */
-  said: string | null;
+  said: Said | null;
   /** The machine's name for a peer's session; null for this machine's. */
   nodeName: string | null;
   /** The project its folder belongs to; null for none. */
@@ -309,11 +309,7 @@ const SessionRow = memo(function SessionRow({
         {restorable && <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">closed</span>}
       </div>
       <div className="flex flex-col gap-0.5 pl-3.5">
-        {said && (
-          <span className="truncate text-[11px] text-muted-foreground" title="From its conversation">
-            <Highlight text={said} tokens={tokens} />
-          </span>
-        )}
+        {said && <SaidLine said={said} tokens={tokens} />}
         <span className="truncate font-mono text-[10px] text-muted-foreground">
           {nodeName !== null && (
             <>
@@ -336,6 +332,7 @@ const RecentRow = memo(function RecentRow({
   tokens,
   active,
   project,
+  said,
   onHover,
   onActivate,
 }: {
@@ -345,6 +342,8 @@ const RecentRow = memo(function RecentRow({
   active: boolean;
   /** The project its folder belongs to; null for none. */
   project: Project | null;
+  /** The line of its notes the query matched, when its own fields don't explain the hit; null otherwise. */
+  said: Said | null;
   onHover: (hitKey: string) => void;
   onActivate: (h: Hit) => void;
 }) {
@@ -378,6 +377,7 @@ const RecentRow = memo(function RecentRow({
           </span>
         </span>
       )}
+      {said && <SaidLine said={said} tokens={tokens} />}
       <div className="flex flex-col gap-0.5">
         <span className="truncate font-mono text-[10px] text-muted-foreground">
           <Highlight text={r.workingDirectory} tokens={tokens} />
@@ -480,26 +480,73 @@ function useConversations(): ClaudeConversation[] | null {
   return all;
 }
 
+/** A line that explains a hit its own fields don't: from its conversation, or from its notes. */
+interface Said {
+  line: string;
+  notes: boolean;
+}
+
+function SaidLine({ said, tokens }: { said: Said; tokens: string[] }) {
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground"
+      title={said.notes ? "From its notes" : "From its conversation"}
+    >
+      {said.notes && <NotebookPen className="size-2.5 shrink-0" />}
+      <span className="truncate">
+        <Highlight text={said.line} tokens={tokens} />
+      </span>
+    </span>
+  );
+}
+
 /**
- * The line of a session's conversation to show under its name: the one of its name and prompts holding
- * the most of the terms its own fields don't. Null when its fields already explain the hit.
+ * The line to show under a row's name: of its conversation's name and prompts, then of its notes, the
+ * one holding the most of the terms its own fields don't. Null when its fields already explain the hit.
  */
-function saidFor(conversation: ClaudeConversation | undefined, ownHay: string, tokens: string[]): string | null {
-  if (!conversation || tokens.length === 0) return null;
+function saidFor(
+  conversation: ClaudeConversation | undefined,
+  notes: string | undefined,
+  ownHay: string,
+  tokens: string[]
+): Said | null {
+  if ((!conversation && !notes) || tokens.length === 0) return null;
   const missing = tokens.filter((t) => !ownHay.includes(t));
   if (missing.length === 0) return null;
-  let best: string | null = null;
+  let best: Said | null = null;
   let most = 0;
-  for (const line of [conversation.title, conversation.firstPrompt, conversation.lastPrompt]) {
-    if (!line) continue;
+  const consider = (line: string | null | undefined, fromNotes: boolean) => {
+    if (!line) return;
     const lower = line.toLowerCase();
     const n = missing.filter((t) => lower.includes(t)).length;
     if (n > most) {
       most = n;
-      best = line;
+      best = { line: line.trim(), notes: fromNotes };
     }
-  }
+  };
+  if (conversation) for (const line of [conversation.title, conversation.firstPrompt, conversation.lastPrompt]) consider(line, false);
+  if (notes) for (const line of notes.split("\n")) consider(line, true);
   return best;
+}
+
+/**
+ * Every note kept in this machine's sessions' and Recent entries' folders, fetched once per opening of
+ * the dialog as the conversations are. Empty while the answer is out, and when it failed (an older server).
+ */
+function useNotesIndex(): NotesIndex | null {
+  const api = useApi();
+  const [index, setIndex] = useState<NotesIndex | null>(null);
+  useEffect(() => {
+    let gone = false;
+    api
+      .getNotesIndex()
+      .then((x) => !gone && setIndex(x))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [api]);
+  return index;
 }
 
 /**
@@ -549,6 +596,20 @@ export function SessionSearchDialog({
   const [moreEl, setMoreEl] = useState<HTMLDivElement | null>(null);
 
   const allConversations = useConversations();
+  // This machine's notes: a session is found by what its notes say, and a Recent entry by its
+  // conversation's notes, which outlive the session that took them.
+  const notesIndex = useNotesIndex();
+  const notesBySession = useMemo(
+    () => new Map((notesIndex?.sessions ?? []).map((n) => [n.id, n.text])),
+    [notesIndex]
+  );
+  const notesByConversation = useMemo(
+    () =>
+      new Map(
+        (notesIndex?.conversations ?? []).map((n) => [`${n.folder.toLowerCase()}\n${n.conversation}`, n.text])
+      ),
+    [notesIndex]
+  );
   // This machine's sessions' conversations, by Claude's id. A session is found by what was said in its
   // conversation too, which matters most for the closed ones: their name is often all there is to go on.
   const conversationById = useMemo(
@@ -565,22 +626,24 @@ export function SessionSearchDialog({
         const said = conversation
           ? haystack([conversation.title, conversation.firstPrompt, conversation.lastPrompt])
           : "";
-        return { s, own, conversation, hay: said ? `${own}\n${said}` : own };
+        const notes = !s.nodeId ? notesBySession.get(s.id) : undefined;
+        return { s, own, conversation, notes, hay: haystack([own, said, notes]) };
       }),
-    [sessions, nodeNames, sessionProjects, conversationById]
+    [sessions, nodeNames, sessionProjects, conversationById, notesBySession]
   );
   const recentIndex = useMemo(
     () =>
       recents.map((r) => {
         const project = projectForDir(r.workingDirectory, projects ?? []);
-        return {
-          r,
-          project,
-          hay: haystack([recentLabel(r), r.name, r.workingDirectory, r.command, r.model, project?.name]),
-        };
+        const own = haystack([recentLabel(r), r.name, r.workingDirectory, r.command, r.model, project?.name]);
+        const notes = r.claudeSessionId
+          ? notesByConversation.get(`${r.workingDirectory.toLowerCase()}\n${r.claudeSessionId}`)
+          : undefined;
+        return { r, project, own, notes, hay: haystack([own, notes]) };
       }),
-    [recents, projects]
+    [recents, projects, notesByConversation]
   );
+  const recentEntry = useMemo(() => new Map(recentIndex.map((x) => [x.r, x])), [recentIndex]);
   const recentProject = useMemo(() => new Map(recentIndex.map((x) => [x.r, x.project])), [recentIndex]);
   // The conversations no session holds, which get rows of their own; a held one is found as its session,
   // and listing it again would offer a second session on the same conversation.
@@ -762,7 +825,12 @@ export function SessionSearchDialog({
                   nodeName={s.nodeId ? (nodeNames?.[s.nodeId] ?? "another machine") : null}
                   project={sessionProjects?.[s.id] ?? null}
                   lastUsed={lastUsed.get(s.id) ?? null}
-                  said={saidFor(sessionEntry.get(s.id)?.conversation, sessionEntry.get(s.id)?.own ?? "", tokens)}
+                  said={saidFor(
+                    sessionEntry.get(s.id)?.conversation,
+                    sessionEntry.get(s.id)?.notes,
+                    sessionEntry.get(s.id)?.own ?? "",
+                    tokens
+                  )}
                   onHover={setActiveKey}
                   onActivate={activate}
                 />
@@ -782,6 +850,7 @@ export function SessionSearchDialog({
                     tokens={tokens}
                     active={shownSessions.length + i === cursor}
                     project={recentProject.get(r) ?? null}
+                    said={saidFor(undefined, recentEntry.get(r)?.notes, recentEntry.get(r)?.own ?? "", tokens)}
                     onHover={setActiveKey}
                     onActivate={activate}
                   />

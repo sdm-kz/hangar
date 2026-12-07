@@ -10,7 +10,10 @@ const HIGHLIGHT_LIMIT = 200_000;
 
 // What the textarea and the highlighted copy under it must share to the pixel, or the caret drifts
 // away from the characters it sits on.
-const TEXT = "m-0 border-0 p-4 font-mono text-xs leading-relaxed whitespace-pre [tab-size:4] [grid-area:1/1]";
+const TEXT = "m-0 border-0 p-4 font-mono text-xs leading-relaxed [tab-size:4] [grid-area:1/1]";
+// Lines as written, the box scrolling sideways for a long one — code; or wrapped at the box's edge — prose.
+const NOWRAP = "whitespace-pre";
+const WRAP = "whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /**
  * A plain-text editor with syntax highlighting: a textarea whose own text is transparent, laid over
@@ -30,6 +33,10 @@ const TEXT = "m-0 border-0 p-4 font-mono text-xs leading-relaxed whitespace-pre 
  *
  * With `lineNumbers` the copy numbers its lines (see CodeLines), and the textarea is padded by the
  * same gutter, so its text still starts where the copy's does.
+ *
+ * With `wrap` long lines wrap at the box's edge instead of scrolling it sideways, for prose (the
+ * session's notes): both layers wrap the same way at the same width, so the caret still sits on its
+ * characters.
  */
 export function CodeEditor({
   name,
@@ -38,6 +45,9 @@ export function CodeEditor({
   zoom = 1,
   nav,
   lineNumbers = false,
+  wrap = false,
+  placeholder,
+  autoFocus,
   className,
 }: {
   /** The file's name, which picks the language. */
@@ -51,8 +61,14 @@ export function CodeEditor({
   nav?: Pick<CodeNav, "ref" | "input" | "overlay">;
   /** Number the lines in a gutter on the left. */
   lineNumbers?: boolean;
+  /** Wrap long lines rather than scroll sideways. Not with `lineNumbers`, whose gutter counts lines as written. */
+  wrap?: boolean;
+  /** Said in the box while it is empty. */
+  placeholder?: string;
+  autoFocus?: boolean;
   className?: string;
 }) {
+  const wraps = wrap && !lineNumbers;
   const lines = useMemo(
     () => (value.length <= HIGHLIGHT_LIMIT ? highlightLines(name, value) : null),
     [name, value]
@@ -62,7 +78,7 @@ export function CodeEditor({
     <div className={cn("h-full w-full overflow-auto", className)}>
       <div
         style={{ zoom, ...(lineNumbers && gutterStyle(value)) }}
-        className="grid min-h-full w-max min-w-full"
+        className={cn("grid min-h-full", wraps ? "w-full" : "w-max min-w-full")}
       >
         {/* The trailing newline gives a final empty line its height, so the caret on it has a row —
             a numbered one has its number for that. Plain text is transparent rather than invisible:
@@ -70,7 +86,7 @@ export function CodeEditor({
         <pre
           ref={nav?.ref}
           aria-hidden
-          className={cn(TEXT, "pointer-events-none", !lines && "code-plain text-transparent", lineNumbers && "code-lines")}
+          className={cn(TEXT, wraps ? WRAP : NOWRAP, "pointer-events-none", !lines && "code-plain text-transparent", lineNumbers && "code-lines")}
         >
           <code className="hljs">
             {lineNumbers ? (
@@ -95,11 +111,14 @@ export function CodeEditor({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           spellCheck={false}
-          wrap="off"
+          wrap={wraps ? "soft" : "off"}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
           style={lineNumbers ? { paddingLeft: "calc(1rem + var(--code-gutter) + 2ch)" } : undefined}
           className={cn(
             TEXT,
-            "resize-none overflow-hidden bg-transparent outline-none",
+            wraps ? WRAP : NOWRAP,
+            "resize-none overflow-hidden bg-transparent outline-none placeholder:text-muted-foreground",
             lines && "text-transparent caret-foreground selection:bg-primary/25 selection:text-transparent"
           )}
         />

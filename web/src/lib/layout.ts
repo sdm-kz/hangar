@@ -9,9 +9,9 @@
 // only records where each one is placed, by a string reference to it. `reconcile` is what keeps the
 // two in step when a tab appears or goes away underneath the layout.
 
-/** A tab, by reference: "claude", "files", or `<kind>:<id>` for the kinds there can be many of. */
+/** A tab, by reference: "claude", "files", "notes", or `<kind>:<id>` for the kinds there can be many of. */
 export type PaneRef = string;
-export type PaneKind = "claude" | "files" | "file" | "shell" | "link" | "pull" | "remote" | "widget";
+export type PaneKind = "claude" | "files" | "notes" | "file" | "shell" | "link" | "pull" | "remote" | "widget";
 
 export interface PaneGroup {
   type: "group";
@@ -48,6 +48,8 @@ export type Edge = "left" | "right" | "top" | "bottom";
 
 export const CLAUDE: PaneRef = "claude";
 export const FILES: PaneRef = "files";
+/** The session's notes: one tab at most, there only while it is open (see lib/sessionNotes.ts). */
+export const NOTES: PaneRef = "notes";
 export const fileRef = (path: string): PaneRef => `file:${path}`;
 export const shellRef = (id: string): PaneRef => `shell:${id}`;
 export const linkRef = (id: string): PaneRef => `link:${id}`;
@@ -56,7 +58,7 @@ export const remoteRef = (id: string): PaneRef => `remote:${id}`;
 export const widgetRef = (id: string): PaneRef => `widget:${id}`;
 
 export function paneKind(ref: PaneRef): PaneKind {
-  if (ref === CLAUDE || ref === FILES) return ref as PaneKind;
+  if (ref === CLAUDE || ref === FILES || ref === NOTES) return ref as PaneKind;
   return ref.slice(0, ref.indexOf(":")) as PaneKind;
 }
 

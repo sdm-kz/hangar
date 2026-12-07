@@ -54,6 +54,9 @@ export interface SessionUi {
   // lives in the bag, which is what carries them to the user's other devices.
   links?: SessionLink[];
   link?: string; // id of the link tab filling the pane in the "link" view
+  // The session's Notes tab is open (lib/sessionNotes.ts). The notes themselves are a file of their own
+  // on the session's node; only whether their tab is showing rides the bag.
+  notes?: boolean;
   // Widgets open in the session (lib/sessionWidgets.ts), and the one last opened to be looked at —
   // written by the + menu's dialog and by POST /api/self/widget alike. Unchecked here: the hook vets
   // each entry on the way in.

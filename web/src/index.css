@@ -457,6 +457,14 @@
 .prose code::after {
   content: none;
 }
+/* A task list's box is its marker, as on GitHub: no bullet beside it, and the box where the bullet was. */
+.prose li.task-list-item {
+  list-style: none;
+}
+.prose li.task-list-item > input[type="checkbox"] {
+  margin: 0 0.4em 0.2em -1.4em;
+  vertical-align: middle;
+}
 .prose :not(pre) > code {
   font-weight: 500;
   padding: 0.125em 0.375em;

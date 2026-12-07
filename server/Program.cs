@@ -1054,6 +1054,38 @@ internal static class Program
             return Results.Ok(new { id = notice.Id, devices = vapid.Ephemeral ? 0 : subs.All().Count });
         });
 
+        // Self-notes: the session reads, adds to or rewrites its own notes (SessionNoteStore) — "note down
+        // what is left before I stop you". Append (the default) puts the text after what is there; replace
+        // rewrites the whole file. The browsers showing the session pick it up through SessionInfo.NotesRev.
+        app.MapGet("/api/self/notes", (HttpContext ctx, TokenStore tokens, SessionManager mgr, ILoggerFactory lf) =>
+        {
+            if (SelfCaller(ctx, tokens, lf, "notes") is not { } id)
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+            if (mgr.GetAny(id) is not { } info
+                || SessionNoteStore.KeyFor(info.Id, info.ClaudeSessionId) is not { } key) return Results.NotFound();
+            return Results.Ok(NotesBody(info.WorkingDirectory, key));
+        });
+
+        app.MapPost("/api/self/notes", (HttpContext ctx, SelfNotesRequest body, TokenStore tokens,
+            SessionManager mgr, ILoggerFactory lf) =>
+        {
+            if (SelfCaller(ctx, tokens, lf, "notes") is not { } id)
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+            if (mgr.GetAny(id) is not { } info
+                || SessionNoteStore.KeyFor(info.Id, info.ClaudeSessionId) is not { } key) return Results.NotFound();
+            var mode = string.IsNullOrWhiteSpace(body.Mode) ? "append" : body.Mode.Trim().ToLowerInvariant();
+            if (mode is not ("append" or "replace")) return Results.BadRequest(new { error = "mode is append or replace" });
+            var text = body.Text ?? "";
+            if (text.Length > SessionNoteStore.MaxChars) return Results.BadRequest(new { error = "too large" });
+            if (mode == "append" && string.IsNullOrWhiteSpace(text)) return Results.BadRequest(new { error = "text is empty" });
+            var result = mode == "append"
+                ? SessionNoteStore.Append(info.WorkingDirectory, key, text)
+                : SessionNoteStore.Write(info.WorkingDirectory, key, text);
+            return result.Saved
+                ? Results.Ok(new { id, mode, rev = result.Rev, path = $".hangar/notes/{key}.md" })
+                : Results.BadRequest(new { error = "Could not save the notes (too large, or the folder is not writable)." });
+        });
+
         // Self-select a worktree: a session that has just started a task in a worktree of its own
         // repo says so, and its header follows the branch the work is on instead of the folder's.
         app.MapPost("/api/self/worktree", (HttpContext ctx, SelectWorktreeRequest body, TokenStore tokens,
@@ -1195,6 +1227,39 @@ internal static class Program
             return mgr.SetGitWorktree(id, folder) is null
                 ? Results.NotFound()
                 : Results.Ok(new { id, worktree = folder.Length == 0 ? null : folder, branch });
+        }
+
+        // What a notes read answers: the text ("" when there is none), its revision, and where it is kept.
+        static object NotesBody(string folder, string key) => new
+        {
+            text = SessionNoteStore.Read(folder, key) ?? "",
+            rev = SessionNoteStore.Revision(folder, key),
+            path = $".hangar/notes/{key}.md",
+        };
+
+        static IResult WriteNotes(string folder, string key, NotesWriteRequest body)
+        {
+            if ((body.Text?.Length ?? 0) > SessionNoteStore.MaxChars)
+                return Results.BadRequest(new { error = "Notes are too long." });
+            var result = SessionNoteStore.Write(folder, key, body.Text, body.BaseRev);
+            if (result.Conflict)
+                return Results.Json(new { text = SessionNoteStore.Read(folder, key) ?? "", rev = result.Rev },
+                    statusCode: StatusCodes.Status409Conflict);
+            return result.Saved ? Results.Ok(new { rev = result.Rev }) : Results.BadRequest(new { error = "Could not save the notes." });
+        }
+
+        // Whether a folder and conversation are ones the user has: a Recent entry's, or a listed session's.
+        static bool KnownConversation(string folder, string conversation, RecentsStore recents, SessionManager mgr)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !ClaudeProjectData.IsConversationId(conversation)) return false;
+            static string Norm(string p)
+            {
+                try { return Path.GetFullPath(p).TrimEnd('\\', '/'); } catch { return p; }
+            }
+            var want = Norm(folder);
+            bool Same(string? f) => f is not null && string.Equals(Norm(f), want, StringComparison.OrdinalIgnoreCase);
+            return recents.Get().Sessions.Any(r => r.ClaudeSessionId == conversation && Same(r.WorkingDirectory))
+                || mgr.List().Any(x => x.ClaudeSessionId == conversation && Same(x.WorkingDirectory));
         }
 
         // Which session is calling an /api/self endpoint: the id it was launched with, once the hook
@@ -2211,6 +2276,73 @@ internal static class Program
                 : Results.BadRequest(new { error = "Could not save the draft." });
         });
 
+        // The session's notes (SessionNoteStore): a Markdown file per conversation, read and written whole.
+        // A closed session answers too — reading and adding to what you left yourself must not need the
+        // session relaunched. A write names the revision it was made against; one that someone else (another
+        // device, Claude through /api/self/notes) has written past since is refused with what is there now,
+        // for the browser to offer theirs or keep its own.
+        app.MapGet("/api/sessions/{id}/notes", (string id, SessionManager mgr) =>
+        {
+            if (mgr.GetAny(id) is not { } info
+                || SessionNoteStore.KeyFor(info.Id, info.ClaudeSessionId) is not { } key) return Results.NotFound();
+            return Results.Ok(NotesBody(info.WorkingDirectory, key));
+        });
+
+        app.MapPut("/api/sessions/{id}/notes", (string id, NotesWriteRequest body, SessionManager mgr) =>
+        {
+            if (mgr.GetAny(id) is not { } info
+                || SessionNoteStore.KeyFor(info.Id, info.ClaudeSessionId) is not { } key) return Results.NotFound();
+            return WriteNotes(info.WorkingDirectory, key, body);
+        });
+
+        // A conversation's notes by its folder, for one no session in the list holds any more: a Recent
+        // entry's (the session was taken out of the list, its notes were not). Only a folder and
+        // conversation the Recent tab or the session list names, so this writes nowhere else.
+        app.MapGet("/api/notes/conversation", (string folder, string conversation, RecentsStore recents, SessionManager mgr) =>
+            KnownConversation(folder, conversation, recents, mgr)
+                ? Results.Ok(NotesBody(folder, conversation))
+                : Results.NotFound());
+
+        app.MapPut("/api/notes/conversation", (string folder, string conversation, NotesWriteRequest body,
+            RecentsStore recents, SessionManager mgr) =>
+            KnownConversation(folder, conversation, recents, mgr)
+                ? WriteNotes(folder, conversation, body)
+                : Results.NotFound());
+
+        // Every note in the folders of the listed sessions and the Recent tab's entries, for the session
+        // search to find a session by what its notes say, and for the Recent tab's marks. Fetched once per
+        // opening, as the conversations are: searched, never edited, from here.
+        app.MapGet("/api/notes", (RecentsStore recents, SessionManager mgr) =>
+        {
+            var sessions = mgr.List();
+            var folders = sessions.Select(x => x.WorkingDirectory)
+                .Concat(recents.Get().Sessions.Select(r => r.WorkingDirectory))
+                .Where(f => !string.IsNullOrWhiteSpace(f))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            var bySession = new List<object>();
+            var byConversation = new List<object>();
+            foreach (var folder in folders)
+            {
+                var found = SessionNoteStore.ListIn(folder, 20_000).ToList();
+                if (found.Count == 0) continue;
+                foreach (var s in sessions.Where(x => string.Equals(x.WorkingDirectory, folder, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var key = SessionNoteStore.KeyFor(s.Id, s.ClaudeSessionId);
+                    if (found.FirstOrDefault(n => n.Key == key) is { } n) bySession.Add(new { id = s.Id, text = n.Text });
+                }
+                foreach (var n in found.Where(n => ClaudeProjectData.IsConversationId(n.Key)))
+                    byConversation.Add(new
+                    {
+                        folder,
+                        conversation = n.Key,
+                        rev = n.Rev,
+                        preview = SessionNoteStore.PreviewOf(n.Text),
+                        text = n.Text,
+                    });
+            }
+            return Results.Ok(new { sessions = bySession, conversations = byConversation });
+        });
+
         // Auto-send on or off for a session's pool (PostponedAutoSender does the sending). On needs a
         // live session — there is nothing to send into otherwise; off is accepted for any.
         app.MapPost("/api/sessions/{id}/postponed/auto", (string id, PostponedAutoRequest body, SessionManager mgr) =>
@@ -2837,6 +2969,12 @@ internal record MessageRequest(string? Text, string[]? Images = null);
 /// "preview" slot that a click in the tree reuses.</summary>
 internal record SelfOpenRequest(string? Path, string[]? Paths = null, bool Pin = true);
 internal record SelfNotifyRequest(string? Message, string? Title = null);
+/// <summary>Body for <c>PUT /api/sessions/{id}/notes</c>: the whole text (blank forgets the notes) and
+/// the revision it was written against — absent to write regardless of what is there.</summary>
+internal record NotesWriteRequest(string? Text, long? BaseRev = null);
+/// <summary>Body for <c>POST /api/self/notes</c>: the text, and whether it goes after the notes
+/// (<c>append</c>, the default) or replaces them (<c>replace</c>).</summary>
+internal record SelfNotesRequest(string? Text, string? Mode = null);
 /// <summary>Body for <c>POST /api/self/open-pr</c>: the pull request to open as a tab in the calling
 /// session's tab bar — <c>Repo</c> ("owner/name"; absent for the session folder's own) and
 /// <c>Number</c>, or the PR's web address as <c>Url</c>, which names both.</summary>
