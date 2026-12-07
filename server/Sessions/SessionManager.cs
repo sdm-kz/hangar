@@ -514,8 +514,9 @@ public sealed class SessionManager : IDisposable
     /// tab model lives in the saved UI bag (see <see cref="SessionUiStore"/>), so this writes the same
     /// fields the browser writes and every device picks the new tab up on the next list push.
     ///
-    /// <para><paramref name="paths"/> are relative to the session's working directory and are assumed
-    /// already resolved against it (see <c>SessionFileBrowser.RelativeFile</c>). The last one becomes
+    /// <para><paramref name="paths"/> are assumed already resolved (see <c>SessionFileBrowser.TabPath</c>):
+    /// relative to the session's working directory, or the full path of a file elsewhere on disk, which
+    /// the browser shows through the server-wide file API. The last one becomes
     /// the active tab. <paramref name="pin"/> false opens the file in the single transient "preview"
     /// slot that a single click reuses; true gives it a tab of its own.</para>
     ///
@@ -560,16 +561,19 @@ public sealed class SessionManager : IDisposable
             files = files.Where((t, i) => i >= drop || t == active || t == preview).ToList();
         }
 
-        return MergeUi(id, new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
             ["files"] = JsonSerializer.SerializeToElement(files),
             ["file"] = JsonSerializer.SerializeToElement(active),
             ["preview"] = JsonSerializer.SerializeToElement(preview),
-            // The panel can be pointed at another worktree or a linked folder, where these paths would
-            // resolve somewhere else entirely. They were resolved against the session's own working
-            // directory, so that is the root they belong to.
-            ["worktree"] = JsonSerializer.SerializeToElement(""),
-        });
+        };
+        // The panel can be pointed at another worktree or a linked folder, where relative paths would
+        // resolve somewhere else entirely. They were resolved against the session's own working
+        // directory, so that is the root they belong to. A full path reads the same from any root, so
+        // opening only those leaves the panel where it is.
+        if (paths.Any(path => !FileSystem.SessionFileBrowser.IsFullTabPath(path)))
+            fields["worktree"] = JsonSerializer.SerializeToElement("");
+        return MergeUi(id, fields);
     }
 
     /// <summary>

@@ -15,9 +15,12 @@ import { sessionKey } from "./node";
 // than zero — the preview header hides it instead of claiming "0 B".
 export const UNKNOWN_SIZE = -1;
 
-/** Build a minimal FileEntry from a path. Size is filled in once the tree/preview loads. */
+/**
+ * Build a minimal FileEntry from a path. Size is filled in once the tree/preview loads. The path may be
+ * a full one in the server's own separators — a file outside the session's folder (see isFullPath).
+ */
 export function fileEntryFromPath(path: string): FileEntry {
-  return { name: path.split("/").pop() || path, path, isDir: false, size: UNKNOWN_SIZE };
+  return { name: path.split(/[/\\]/).pop() || path, path, isDir: false, size: UNKNOWN_SIZE };
 }
 
 /**
@@ -190,7 +193,7 @@ export function useFileTabs(sessionId: string): {
     async (key: string, name?: string): Promise<boolean> => {
       const guard = guards.current.get(key);
       if (!guard?.current.dirty) return true;
-      setCloseGuard({ name: name ?? (key.split("/").pop() || key) });
+      setCloseGuard({ name: name ?? (key.split(/[/\\]/).pop() || key) });
       const choice = await new Promise<"save" | "discard" | "cancel">((resolve) => {
         // One prompt at a time: a question still open when another arrives is answered "cancel",
         // rather than left hanging with whatever was waiting on it.
@@ -209,7 +212,7 @@ export function useFileTabs(sessionId: string): {
 
   // The explorer's preview shows the active file; its edits are that file's.
   const guardExplorer = useCallback(
-    () => guardEdits(EXPLORER_GUARD, activePath ? activePath.split("/").pop() : undefined),
+    () => guardEdits(EXPLORER_GUARD, activePath ? activePath.split(/[/\\]/).pop() : undefined),
     [guardEdits, activePath]
   );
 

@@ -207,8 +207,8 @@ made against a revision something else has written past since answers `409` with
 
 ### Open files: `POST /api/self/open`
 
-Opens a file of the session's working directory as a **tab in its own tab bar**, next to
-Terminal/Split/Files, the way clicking it in the Files panel would:
+Opens a file — of the session's working directory, or anywhere else on disk — as a **tab in its
+own tab bar**, next to Terminal/Split/Files, the way clicking it in the Files panel would:
 
 ```bash
 curl -s -X POST "$HANGAR_URL/api/self/open" \
@@ -220,9 +220,15 @@ curl -s -X POST "$HANGAR_URL/api/self/open" \
 ```
 
 `path` (one string) and `paths` (an array) are both accepted and add up; the last file opened
-becomes the active tab. Paths are relative to the session's working directory — an absolute path
-inside it is fine too — and anything that escapes it, names a folder, or isn't there comes back in
-`missing` rather than opening. `"pin": false` puts the file in the single transient *preview* slot
+becomes the active tab. A relative path is taken against the session's working directory; an
+absolute path may name a file **anywhere on disk**. A file inside the working directory opens under
+its relative path, as the tree would open it; one outside keeps its full path (in the OS's own
+separators, which is what `opened` reports) and its tab reads it through the server-wide file API
+(`/api/fs/file`) — it previews and edits like any other file tab, it just has no place in the tree.
+Anything that names a folder or isn't there, a relative path climbing out of the working directory,
+and a device path (`\\?\…`, `\\.\…`) come back in `missing` rather than opening. The body is UTF-8
+JSON, so names with spaces and non-Latin letters need nothing beyond JSON's own escaping of `\` and
+`"`. `"pin": false` puts the file in the single transient *preview* slot
 that a click in the tree reuses, instead of giving it a tab of its own.
 
 Responses are `200` with what opened, `400` when no path was given or none of them resolved, and

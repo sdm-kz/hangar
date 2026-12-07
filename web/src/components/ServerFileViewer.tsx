@@ -46,6 +46,7 @@ import { OverflowToolbar, type OverflowItem } from "./OverflowToolbar";
 import { ImagePane } from "./ImagePane";
 import { useApi } from "@/lib/node";
 import type { Api } from "@/lib/api";
+import type { PreviewGuard } from "@/lib/useFileTabs";
 
 /** How much of the header row the file name keeps before the controls start giving way. */
 const VIEWER_NAME_MIN = 96;
@@ -124,6 +125,7 @@ export function ServerFileViewer({
   collapsed = false,
   onToggleCollapsed,
   source: given,
+  guard,
 }: {
   path: string;
   /** Standalone preview tab only: link back into the app (see previewReturnUrl). */
@@ -138,6 +140,12 @@ export function ServerFileViewer({
   onToggleCollapsed?: () => void;
   /** Where the file comes from; the disk of the view's node by default. */
   source?: FileSource;
+  /**
+   * A session file tab's unsaved-edit guard (lib/useFileTabs), when this viewer is the preview of a tab
+   * on a file outside the session's folder: closing the tab then asks about the edits, as it does for
+   * any other file tab.
+   */
+  guard?: React.MutableRefObject<PreviewGuard>;
 }) {
   const api = useApi();
   const ownDisk = useMemo(() => serverFileSource(api), [api]);
@@ -327,18 +335,33 @@ export function ServerFileViewer({
     setTimeout(() => setCopied(false), 1500);
   }, [text]);
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (): Promise<boolean> => {
     setSaving(true);
     try {
       await source.write(path, draft);
       setText(draft);
       setEditing(false);
+      return true;
     } catch {
       setError("Save failed.");
+      return false;
     } finally {
       setSaving(false);
     }
   }, [path, draft, source]);
+
+  // Report unsaved edits to the tab that shows this viewer, if one does (see FilePreview's copy). Runs
+  // every render so the guard always holds the current `save`; cleared on unmount.
+  const dirty = editing && draft !== (text ?? "");
+  useEffect(() => {
+    if (guard) guard.current = { dirty, save };
+  });
+  useEffect(
+    () => () => {
+      if (guard) guard.current = { dirty: false, save: async () => true };
+    },
+    [guard]
+  );
 
   // Esc leaves the full-page view — but not while editing, where it could drop unsaved text. Capture
   // phase, and the scroll box takes focus on the way in, so the key still lands here after a click

@@ -1,4 +1,14 @@
 /**
+ * Whether a path is a full one ("C:\x", "C:/x", "\\host\share\x", "/srv/x") rather than relative. A
+ * session's file tabs are relative to the folder the Files panel shows, except a file outside it that
+ * the session opened itself (POST /api/self/open): that tab carries the file's full path, and is read
+ * through the server-wide file API instead. A relative tab path never starts with a separator.
+ */
+export function isFullPath(path: string): boolean {
+  return /^([A-Za-z]:[\\/]|[\\/])/.test(path);
+}
+
+/**
  * Joining a session-relative path onto the folder it lives in, in the separator that folder is
  * written with.
  *

@@ -13,16 +13,20 @@ Requested paths: **$ARGUMENTS**
 
 ## Step 1 — Decide which files
 
-If `$ARGUMENTS` is non-empty, those are the files. Paths are relative to the session's working
-directory (an absolute path inside it works too). Take them as given — don't substitute "better"
-files.
+If `$ARGUMENTS` is non-empty, those are the files. A relative path is taken against the session's
+working directory; an absolute path may point **anywhere on disk** — inside the working directory or
+not. Take them as given — don't substitute "better" files.
 
 If `$ARGUMENTS` is empty, pick the files this conversation is actually about: the ones you just
 changed, or the ones you are asking the user to look at. A handful, not a directory listing — every
 one of them becomes a tab the user has to close. If nothing obvious qualifies, say so and stop.
 
-Only files under the session's **own working directory** can be opened. A file elsewhere on disk is
-rejected, and so is a folder.
+Any existing **file** can be opened: one of the session's own folder (relative or absolute path), or
+one elsewhere on disk by its absolute path — another project, a document in OneDrive, a log under
+`%TEMP%`. A file outside the working directory opens in a tab that reads it straight from disk (it
+previews and edits like any other tab; it just has no place in the Files tree). A folder, something
+that isn't there, or a *relative* path climbing out of the working directory (`../x`) is not opened —
+give such a file by its absolute path instead.
 
 ## Step 2 — Check you're in a Hangar session
 
@@ -46,7 +50,9 @@ echo "url=[$HANGAR_URL] id=[$HANGAR_SESSION_ID] token=[${HANGAR_HOOK_TOKEN:+pres
 ## Step 3 — Call the API
 
 One request for all of them. `paths` is a JSON array; `path` (a single string) also works. Escape
-`\` and `"` inside a path, nothing else — use forward slashes and life is easier.
+`\` and `"` inside a path, nothing else — use forward slashes and life is easier (`G:/Users/x.docx`
+works on Windows as well as `G:\Users\x.docx`). Spaces and non-Latin names (Cyrillic, etc.) need no
+escaping: send the JSON as UTF-8, as below — the quoted heredoc keeps the shell out of it.
 
 ```bash
 curl -s -w '\n%{http_code}\n' -X POST "${HANGAR_URL:-http://127.0.0.1:5099}/api/self/open" \
@@ -55,6 +61,18 @@ curl -s -w '\n%{http_code}\n' -X POST "${HANGAR_URL:-http://127.0.0.1:5099}/api/
   -H "Content-Type: application/json" \
   --data-binary @- <<'JSON'
 {"paths":["server/Program.cs","web/src/App.tsx"]}
+JSON
+```
+
+A file outside the working directory, by its absolute path:
+
+```bash
+curl -s -w '\n%{http_code}\n' -X POST "${HANGAR_URL:-http://127.0.0.1:5099}/api/self/open" \
+  -H "X-Session-Id: $HANGAR_SESSION_ID" \
+  -H "X-Hook-Token: $HANGAR_HOOK_TOKEN" \
+  -H "Content-Type: application/json; charset=utf-8" \
+  --data-binary @- <<'JSON'
+{"path":"D:/Docs/Отчёты/Коммерческое предложение v2.docx"}
 JSON
 ```
 
@@ -77,13 +95,15 @@ Read the status code — the body alone is not the result:
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `200` | Opened. Body: `{"opened":[…],"missing":[…],"active":"…"}` | Report `opened`; mention `missing` if it isn't empty |
-| `400` | No path given, or **none** of them resolved to a file in the session's folder | Check the paths against the working dir; retry once |
+| `400` | No path given, or **none** of them resolved to an existing file | Check the paths (exists? a file, not a folder? absolute if outside the working dir?); retry once |
 | `401` | Headers missing or wrong | Re-check step 2; do not retry blindly |
 | `404` | No live session with that id | The session is gone from the app — say so, don't retry |
 | connection refused | Hangar isn't running | Say so; nothing to do from here |
 
-A `200` can still carry a non-empty `missing`: paths that escaped the working directory, named a
-folder, or aren't there. Those simply weren't opened.
+`opened` holds each file as its tab names it: relative to the working directory for a file inside it,
+the full path (in the OS's own separators) for one outside. A `200` can still carry a non-empty
+`missing`: paths that named a folder, aren't there, or were relative and climbed out of the working
+directory. Those simply weren't opened.
 
 ## Step 4 — Know what the user sees
 

@@ -94,7 +94,8 @@ import {
   X,
 } from "lucide-react";
 import { writeToClipboard } from "@/lib/clipboard";
-import { nativePath } from "@/lib/paths";
+import { isFullPath, nativePath } from "@/lib/paths";
+import { ServerFileViewer } from "./ServerFileViewer";
 import { CopyPathButton } from "./CopyPathButton";
 import { CommentButton, CommentCard, spotFor, type Spot } from "./PullReview";
 import { fileCommentLabel, fileCommentMessage, pickFileText, type FileCommentTarget } from "@/lib/fileComment";
@@ -602,15 +603,18 @@ export const FileBrowser = forwardRef<
   // A user-driven root switch (the picker, or linking/unlinking a folder). Open tabs and the upload
   // target are paths *inside* the current root: worktrees of one repo share a layout so they carry
   // over, but a linked folder is an unrelated tree, so switching to or from one closes the open
-  // files. `folders` overrides the linked list for a folder that was linked moments ago (state
-  // hasn't settled yet). Returns false if the user cancelled at the unsaved-changes prompt.
+  // files — all but those open by their full path, which read the same from any root. `folders`
+  // overrides the linked list for a folder that was linked moments ago (state hasn't settled yet).
+  // Returns false if the user cancelled at the unsaved-changes prompt.
   const pickRoot = useCallback(
     async (dir: string, folders: string[] = linked ?? []): Promise<boolean> => {
       if (dir === rootDir) return true;
       const unrelated = isLinkedRoot || (!!dir && folders.some((f) => samePath(f, dir)));
       if (unrelated) {
         if (!(await guardActiveEdits())) return false;
-        tabs.replace([], null, null);
+        const kept = tabs.tabs.filter((t) => isFullPath(t.path));
+        const keep = (p: string | null) => (p && isFullPath(p) ? p : null);
+        tabs.replace(kept, keep(tabs.activePath) ?? kept[0]?.path ?? null, keep(tabs.previewPath));
         setCommitSel(null);
         setUploadDir("");
         setCreatingFolder(false);
@@ -1063,10 +1067,11 @@ export const FileBrowser = forwardRef<
       expandFilesTo(path);
       // The path is relative to the session's own working dir, so step out of any linked folder
       // first. Its tabs belong to that other tree: replace them outright (rather than going through
-      // pickRoot, whose clearing would then race this open) so the revealed file is what's left.
+      // pickRoot, whose clearing would then race this open) so the revealed file is what's left —
+      // beside the tabs open by their full path, which belong to no tree.
       if (isLinkedRoot) {
         setRoot("");
-        tabs.replace([fileEntryFromPath(path)], path, path);
+        tabs.replace([...tabs.tabs.filter((t) => isFullPath(t.path)), fileEntryFromPath(path)], path, path);
         setCommitSel(null);
         setUploadDir("");
         return;
@@ -1677,6 +1682,17 @@ export const FileBrowser = forwardRef<
                 onClose={() => setCommitSel(null)}
               />
             )}
+          </div>
+        ) : selected && isFullPath(selected.path) ? (
+          // A file outside the session's folder, opened by the session itself (POST /api/self/open):
+          // read through the server-wide file API, as the sidebar's Files tab reads one, and still
+          // guarded like any other tab's file.
+          <div className="min-h-0 flex-1">
+            <ServerFileViewer
+              key={selected.path}
+              path={selected.path}
+              guard={previewPath !== undefined ? tabs.guardFor(previewPath) : tabs.guardFor(EXPLORER_GUARD)}
+            />
           </div>
         ) : (
           <div className="min-h-0 flex-1">

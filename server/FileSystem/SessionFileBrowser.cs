@@ -39,6 +39,40 @@ public static class SessionFileBrowser
         return full is not null && File.Exists(full) ? RelOf(root, full) : null;
     }
 
+    /// <summary>
+    /// What a file tab opened from outside the browser (<c>POST /api/self/open</c>) carries for
+    /// <paramref name="path"/>: the root-relative path the tree speaks, for a file under the root; the full
+    /// path, for an absolute path naming an existing file anywhere else on disk; null for anything else —
+    /// a folder, something that isn't there, a relative path climbing out of the root, or a path into the
+    /// device namespace (<c>\\?\…</c>, <c>\\.\…</c>), which names volumes and pipes rather than files.
+    /// The browser tells the two kinds apart by the full path's leading root (see <see cref="IsFullTabPath"/>)
+    /// and reads the second through the server-wide file API rather than the session's.
+    /// </summary>
+    public static string? TabPath(string root, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try
+        {
+            if (RelativeFile(root, path) is { } rel) return rel;
+            if (IsDevicePath(path) || !Path.IsPathFullyQualified(path)) return null;
+            var full = Path.GetFullPath(path);
+            return File.Exists(full) ? full : null;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException
+                                      or IOException or UnauthorizedAccessException)
+        {
+            return null; // a NUL or other character no path can hold, or one past the length limit
+        }
+    }
+
+    /// <summary>Whether a tab path from <see cref="TabPath"/> is a full path rather than a root-relative one.</summary>
+    public static bool IsFullTabPath(string path) => Path.IsPathFullyQualified(path);
+
+    private static bool IsDevicePath(string path) =>
+        path.Length >= 4
+        && path[0] is '\\' or '/' && path[1] is '\\' or '/'
+        && path[2] is '?' or '.' && path[3] is '\\' or '/';
+
     /// <param name="includeHidden">
     /// Hidden and system entries too — a dotfile on Linux and macOS, <c>.git</c> on Windows. Left out of what a
     /// person browses; a copy of a folder between machines asks for them, so it keeps what a copy on one does.

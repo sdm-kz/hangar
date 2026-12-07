@@ -952,12 +952,15 @@ internal static class Program
             catch (JsonException) { return Results.Text(""); }
         });
 
-        // Self-open: the same deal for the Files panel. A session opens a file of its own working
-        // directory as a tab in its own tab bar — the tab a click in the tree would have made — so
-        // what Claude is talking about is one click away for whoever is watching. Paths are relative
-        // to the working directory (an absolute path inside it is accepted too) and the last one
-        // opened becomes the active file tab. The tabs live in the shared UI bag, so the new tab
-        // reaches every device the session is open on, not just one browser.
+        // Self-open: the same deal for the Files panel. A session opens a file as a tab in its own tab
+        // bar — the tab a click in the tree would have made — so what Claude is talking about is one
+        // click away for whoever is watching. A relative path is taken against the working directory;
+        // an absolute one may name a file anywhere on disk: inside the working directory it becomes the
+        // tree's relative path, elsewhere it keeps its full path and the tab reads it through the
+        // server-wide file API (/api/fs/file), which the browser's token reaches already — so this opens
+        // nothing up that the browser couldn't open itself. The last one opened becomes the active file
+        // tab. The tabs live in the shared UI bag, so the new tab reaches every device the session is
+        // open on, not just one browser.
         app.MapPost("/api/self/open", (HttpContext ctx, SelfOpenRequest body, TokenStore tokens,
             SessionManager mgr, ILoggerFactory lf) =>
         {
@@ -971,18 +974,18 @@ internal static class Program
                 .ToList();
             if (asked.Count == 0) return Results.BadRequest(new { error = "no path given" });
 
-            // A path that escapes the working directory, or names a folder or something that isn't
-            // there, is reported back rather than opened — the panel can only show files of this
-            // session's own tree, and a tab pointing at nothing would just fail to load.
+            // A path naming a folder or something that isn't there, or a relative one climbing out of
+            // the working directory, is reported back rather than opened — a tab pointing at nothing
+            // would just fail to load.
             var opened = new List<string>();
             var missing = new List<string>();
             foreach (var p in asked)
             {
-                if (SessionFileBrowser.RelativeFile(info.WorkingDirectory, p) is not { } rel) missing.Add(p);
-                else if (!opened.Contains(rel, StringComparer.Ordinal)) opened.Add(rel);
+                if (SessionFileBrowser.TabPath(info.WorkingDirectory, p) is not { } tab) missing.Add(p);
+                else if (!opened.Contains(tab, StringComparer.Ordinal)) opened.Add(tab);
             }
             if (opened.Count == 0)
-                return Results.BadRequest(new { error = "no such file under the session's folder", missing });
+                return Results.BadRequest(new { error = "no such file", missing });
 
             return mgr.OpenFileTabs(id, opened, body.Pin) is null
                 ? Results.NotFound()
