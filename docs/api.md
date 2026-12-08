@@ -72,7 +72,9 @@ reads: the session's conversation as Claude writes it to its transcript, cut dow
 (tool input and output trimmed to 4,000 characters, pasted images left out). It is incremental — pass
 back the `conversation` and `offset` of the last answer and only what was written since comes back;
 `reset: true` means the conversation changed (a `/clear`) and the answer starts from the top. A first
-read of a very long transcript takes its last 6 MB and says `truncated: true`. Each answer also carries
+read of a very long transcript takes its last 6 MB, and goes on back from there (up to 48 MB of the file)
+while it holds fewer than 200 messages and tool steps — a few Reads of PDFs or pictures can fill 6 MB on
+their own — and says `truncated: true` when it stopped short of the top. Each answer also carries
 `status` — the session's `model`, `contextPercent` and `contextWindow` as its status line last reported
 them — once there is one; assistant entries carry their `model` and `context` (tokens in context).
 

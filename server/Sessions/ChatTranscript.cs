@@ -105,6 +105,17 @@ public static class ChatTranscript
     private const long ReadLimit = 4 * 1024 * 1024;
 
     /// <summary>
+    /// How many messages and tool steps a first read of a long transcript wants before it stops going further
+    /// back. A tail of <see cref="FirstReadLimit"/> can be nearly all one or two lines: a Read of a PDF or a
+    /// picture is written down as base64, twice over, and a few of them fill the window with a minute of
+    /// conversation. None of those bytes reach the chat (the images are left out), so it reads on.
+    /// </summary>
+    private const int TailEntries = 200;
+
+    /// <summary>The furthest back a first read goes for <see cref="TailEntries"/>, in bytes of the file looked at.</summary>
+    private const long TailScanLimit = 48 * 1024 * 1024;
+
+    /// <summary>
     /// Read <paramref name="path"/> (the transcript of <paramref name="conversation"/>) from <paramref name="offset"/>.
     /// The reader passes back what it last got, conversation and offset both; anything that no longer lines up
     /// starts it again from the top.
@@ -115,56 +126,120 @@ public static class ChatTranscript
         var length = file.Length;
         var reset = knownConversation != conversation || offset < 0 || offset > length;
         if (reset) offset = 0;
+        if (offset == 0 && length > FirstReadLimit) return ReadTail(file, conversation, reset, length);
 
-        var truncated = false;
-        if (offset == 0 && length > FirstReadLimit)
-        {
-            offset = length - FirstReadLimit;
-            truncated = true;
-        }
+        // From here the read starts at the top or where the last one ended: at the start of a line either way.
+        var buffer = new byte[(int)Math.Min(length - offset, offset == 0 ? FirstReadLimit : ReadLimit)];
+        var read = ReadAt(file, offset, buffer);
+        if (read == 0) return new ChatChunk(conversation, offset, reset, false, []);
 
-        var take = (int)Math.Min(length - offset, offset == 0 || truncated ? FirstReadLimit : ReadLimit);
-        var buffer = new byte[take];
-        file.Seek(offset, SeekOrigin.Begin);
-        var read = 0;
-        while (read < take)
-        {
-            var n = file.Read(buffer, read, take - read);
-            if (n == 0) break;
-            read += n;
-        }
-
-        if (read == 0) return new ChatChunk(conversation, offset, reset, truncated, []);
-
-        // A read from the middle of the file starts mid-line: skip to the first whole one.
-        var start = 0;
-        if (truncated)
-        {
-            var nl = Array.IndexOf(buffer, (byte)'\n', 0, read);
-            start = nl < 0 ? read : nl + 1;
-        }
-        // And it ends at the last newline: whatever follows is a line still being written.
+        // It ends at the last newline: whatever follows is a line still being written.
         var end = Array.LastIndexOf(buffer, (byte)'\n', read - 1);
-        if (end < start)
+        if (end < 0)
         {
             // No whole line in the window. At the end of the file that is a line still being written: wait
             // for it. Otherwise it is one line longer than the window (a pasted image is stored inline, and
             // can be megabytes) — skip it, or every read would stop at it again and the chat never move on.
-            if (offset + read >= length) return new ChatChunk(conversation, offset + start, reset, truncated, []);
+            if (offset + read >= length) return new ChatChunk(conversation, offset, reset, false, []);
             var next = PastNextNewline(file, offset + read);
-            return new ChatChunk(conversation, next < 0 ? offset + start : next, reset, truncated, []);
+            return new ChatChunk(conversation, next < 0 ? offset : next, reset, false, []);
         }
 
         var entries = new List<ChatEntry>();
+        ParseLines(buffer, 0, end + 1, offset, entries);
+        return new ChatChunk(conversation, offset + end + 1, reset, false, entries);
+    }
+
+    /// <summary>
+    /// The first read of a transcript longer than <see cref="FirstReadLimit"/>: its end, taken a window at a time
+    /// going back, until it holds <see cref="TailEntries"/> messages and steps, or <see cref="TailScanLimit"/>
+    /// bytes have been looked at, or the top is reached. <see cref="ChatChunk.Truncated"/> unless it was.
+    /// </summary>
+    private static ChatChunk ReadTail(FileStream file, string conversation, bool reset, long length)
+    {
+        // The next read starts after the last whole line: what follows it is still being written.
+        var to = LastNewlineBefore(file, length) + 1;
+        var offset = to;
+        var windows = new List<List<ChatEntry>>();
+        var said = 0;
+        var scanned = 0L;
+        var buffer = new byte[FirstReadLimit];
+        // Each window ends at the start of a line (`to`) and is parsed from the first whole line in it; the
+        // part line before that is the end of the next window back.
+        while (to > 0 && scanned < TailScanLimit && (scanned < FirstReadLimit || said < TailEntries))
+        {
+            var from = Math.Max(0, to - FirstReadLimit);
+            var read = ReadAt(file, from, buffer.AsSpan(0, (int)(to - from)));
+            scanned += read;
+            if (read < to - from) break; // the file changed under the read: keep what there is
+            var start = 0;
+            if (from > 0)
+            {
+                // Search before the last byte, which is the newline ending the window's last line.
+                var nl = Array.IndexOf(buffer, (byte)'\n', 0, read - 1);
+                if (nl < 0)
+                {
+                    // One line longer than the window: skip it whole, as a forward read does.
+                    var before = LastNewlineBefore(file, from);
+                    scanned += from - before - 1;
+                    to = before + 1;
+                    continue;
+                }
+                start = nl + 1;
+            }
+            var entries = new List<ChatEntry>();
+            ParseLines(buffer, start, read, from, entries);
+            said += entries.Count(e => e.Kind is "user" or "assistant");
+            windows.Add(entries);
+            to = from + start;
+        }
+
+        windows.Reverse();
+        return new ChatChunk(conversation, offset, reset, to > 0, [.. windows.SelectMany(w => w)]);
+    }
+
+    /// <summary>Fill <paramref name="buffer"/> from <paramref name="from"/>, as far as the file goes; how much it read.</summary>
+    private static int ReadAt(FileStream file, long from, Span<byte> buffer)
+    {
+        file.Seek(from, SeekOrigin.Begin);
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            var n = file.Read(buffer[read..]);
+            if (n == 0) break;
+            read += n;
+        }
+        return read;
+    }
+
+    /// <summary>Parse each newline-ended line of <paramref name="buffer"/> between <paramref name="start"/> and <paramref name="end"/>.</summary>
+    /// <param name="offset">Where the buffer starts in the file.</param>
+    private static void ParseLines(byte[] buffer, int start, int end, long offset, List<ChatEntry> entries)
+    {
         var lineStart = start;
-        for (var i = start; i <= end; i++)
+        for (var i = start; i < end; i++)
         {
             if (buffer[i] != '\n') continue;
             if (i > lineStart && Parse(buffer.AsSpan(lineStart, i - lineStart), offset + lineStart) is { } entry)
                 entries.Add(entry);
             lineStart = i + 1;
         }
-        return new ChatChunk(conversation, offset + end + 1, reset, truncated, entries);
+    }
+
+    /// <summary>The position of the last newline before <paramref name="before"/>, or -1 if there is none.</summary>
+    private static long LastNewlineBefore(FileStream file, long before)
+    {
+        var chunk = new byte[64 * 1024];
+        for (var to = before; to > 0; )
+        {
+            var from = Math.Max(0, to - chunk.Length);
+            var n = ReadAt(file, from, chunk.AsSpan(0, (int)(to - from)));
+            if (n == 0) return -1;
+            var nl = Array.LastIndexOf(chunk, (byte)'\n', n - 1);
+            if (nl >= 0) return from + nl;
+            to = from;
+        }
+        return -1;
     }
 
     /// <summary>The position just after the first newline at or after <paramref name="from"/>, or -1 if the file ends first.</summary>
