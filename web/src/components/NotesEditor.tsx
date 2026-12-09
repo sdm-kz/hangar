@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { AlertTriangle, AtSign, Check, Eye, Loader2, Pencil } from "lucide-react";
 import { CodeEditor } from "@/components/CodeEditor";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { steppedZoom, usePersistentZoom, useWheelZoom, ZoomControls, zoomKey } from "@/components/ZoomControls";
 import { writeToClipboard } from "@/lib/clipboard";
 import { savedAgo, toggleTask, type NotesDocState } from "@/lib/sessionNotes";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,9 @@ function useNow(ms: number): number {
  * The session's notes, edited as Markdown or read rendered. Saving is the hook's (lib/sessionNotes.ts):
  * this draws what it holds, says how saving is going, and offers the two ways out of a conflict. In the
  * preview a task's box ticks it in the text, so the notes double as the session's to-do list.
+ *
+ * It zooms as the chat does — the box in its corner, Ctrl/⌘ with + − 0 while it has the keys, Ctrl/⌘-wheel
+ * over it — at one size for every session's notes, kept apart from the chat's: Edit and Preview alike.
  */
 export function NotesEditor({
   doc,
@@ -58,6 +62,26 @@ export function NotesEditor({
   const now = useNow(30_000);
   const [copied, setCopied] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = usePersistentZoom("notes");
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  // Ahead of the render, so steps that come faster than it (a fast wheel, a held key) each count.
+  const stepZoom = useCallback(
+    (delta: number) => {
+      zoomRef.current = steppedZoom(zoomRef.current, delta);
+      setZoom(zoomRef.current);
+    },
+    [setZoom]
+  );
+  useWheelZoom(bodyRef, stepZoom);
+  const onZoomKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const delta = zoomKey(e);
+    if (delta === null) return;
+    e.preventDefault();
+    if (delta === 0) setZoom(1);
+    else stepZoom(delta);
+  };
   const loading = doc.status === "loading";
   // Nothing written yet: the preview would be an empty page, so the editor is what shows.
   const shown: Mode = !loading && doc.text.trim() === "" && doc.status !== "conflict" ? "edit" : mode;
@@ -180,7 +204,8 @@ export function NotesEditor({
         </div>
       )}
 
-      <div className="min-h-0 flex-1">
+      {/* relative: the zoom box sits in its corner. */}
+      <div ref={bodyRef} onKeyDown={onZoomKey} className="relative min-h-0 flex-1">
         {loading ? (
           <div className="flex h-full items-center justify-center text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
@@ -195,6 +220,7 @@ export function NotesEditor({
             value={doc.text}
             onChange={doc.setText}
             wrap
+            zoom={zoom}
             autoFocus={autoFocus}
             placeholder={
               "Notes on this session: what is left to do, what to ask about, where you left off.\n\n" +
@@ -203,16 +229,19 @@ export function NotesEditor({
             }
           />
         ) : (
-          <div className="h-full overflow-auto">
+          // Focusable, so the zoom keys reach it once it is clicked: a rendered page has no caret to hold them.
+          <div tabIndex={-1} className="h-full overflow-auto outline-none">
             <div
               ref={previewRef}
               onClick={onPreviewClick}
+              style={{ zoom }}
               className="prose prose-sm max-w-none break-words p-4 dark:prose-invert prose-pre:bg-muted prose-pre:text-foreground"
             >
               <Markdown text={doc.text} dir={folder ? `${folder.replace(/[\\/]+$/, "")}/.hangar/notes` : undefined} sourceLines />
             </div>
           </div>
         )}
+        {!loading && doc.status !== "failed" && <ZoomControls zoom={zoom} onChange={setZoom} className="bottom-3 right-3" />}
       </div>
     </div>
   );

@@ -150,6 +150,15 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    id: "notes",
+    title: "Notes",
+    where: "In a session's Notes tab, editing or previewing.",
+    shortcuts: [
+      { id: "notes-zoom", keys: [["mod", "="], ["mod", "-"], ["mod", "wheel"]], does: "Make the notes bigger or smaller", keywords: ["zoom", "font", "size"] },
+      { id: "notes-zoom-reset", keys: [["mod", "0"]], does: "Notes back to their usual size", keywords: ["zoom", "reset"] },
+    ],
+  },
+  {
     id: "message",
     title: "Message box",
     where: "Under the chat, and in the postponed messages and the full-size Compose window where noted.",
