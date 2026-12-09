@@ -89,12 +89,15 @@ export interface SlashInput {
  *
  * `target` is the session the box writes to, or — for a box that starts one, the empty main area's — the
  * folder it will start in ({@link SlashFolder}): its commands and files then stand in for the session's.
+ * `needCommands` reads the command list though nothing typed asks for it (the chat's offer of the
+ * commands Claude's reply proposes).
  */
 export function useSlashInput(
   target: string | SlashFolder,
   text: string,
   setText: (text: string) => void,
-  areaRef: RefObject<HTMLTextAreaElement | null>
+  areaRef: RefObject<HTMLTextAreaElement | null>,
+  needCommands = false
 ): SlashInput {
   const api = useApi();
   const id = useId();
@@ -139,7 +142,7 @@ export function useSlashInput(
   const sessionQuery = sessionMention?.query ?? null;
   // The list is wanted for the suggestions, and for marking the commands already in the text — a draft
   // brought back, a message opened for editing — which nothing typed asked for.
-  const wanted = query !== null || SLASH_WORD.test(text);
+  const wanted = needCommands || query !== null || SLASH_WORD.test(text);
 
   // Another folder has commands of its own: the list is read again for it, not trusted from the last one.
   useEffect(() => {

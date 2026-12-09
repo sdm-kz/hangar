@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Circle,
   Clock,
+  Copy,
   CornerDownRight,
   ImageIcon,
   Inbox,
@@ -54,6 +55,8 @@ import type { ChatEntry, SessionStatus } from "@/types";
 import { sessionKey, useApi, useNodeId } from "@/lib/node";
 import { loadChatDraft, onChatDraft, saveChatDraft, splitQuote, withQuote } from "@/lib/chatDraft";
 import { postponeTo } from "@/lib/postponed";
+import { suggestedCommands } from "@/lib/slash";
+import { writeToClipboard } from "@/lib/clipboard";
 import {
   anchorOf,
   countSteps as stepCount,
@@ -248,6 +251,7 @@ export function ChatView({
   const queued = useMemo(() => (closed ? [] : queuedMessages(transcript.entries)), [closed, transcript.entries]);
   const queuedKeys = useMemo(() => queued.map((q) => q.key), [queued]);
   const info = useMemo(() => sessionInfo(status, transcript.entries), [status, transcript.entries]);
+  const latest = useMemo(() => latestReply(items), [items]);
   const shown = items.length > limit ? items.slice(items.length - limit) : items;
   const hidden = items.length - shown.length;
   const conversation = transcript.conversation;
@@ -1010,6 +1014,9 @@ export function ChatView({
           onShowTerminal={onShowTerminal}
           poolSlot={poolSlot}
           info={info}
+          // Offered once the turn is over: mid-turn the reply is still being written, and what it proposes
+          // is still to come.
+          reply={busy || waiting ? null : latest}
           zoom={zoom}
           onPreview={(src, name, gallery) => setPreview({ src, name, gallery })}
         />
@@ -1400,6 +1407,7 @@ function Composer({
   onShowTerminal,
   poolSlot,
   info,
+  reply,
   zoom,
   onPreview,
 }: {
@@ -1418,6 +1426,8 @@ function Composer({
   onShowTerminal: () => void;
   poolSlot?: (el: HTMLElement | null) => void;
   info: SessionLine;
+  /** Claude's finished reply, whose proposed slash commands are offered over the box; null for none. */
+  reply: LatestReply | null;
   /** The conversation's zoom: what is written here is the size of what is read above it. */
   zoom: number;
   /** Open an attached image full size, among the others attached. */
@@ -1447,7 +1457,13 @@ function Composer({
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const slash = useSlashInput(sessionId, text, setText, areaRef);
+  const slash = useSlashInput(sessionId, text, setText, areaRef, !!reply?.text.includes("/"));
+  // The commands the reply proposes, until one is sent, the next turn starts, or they are put away.
+  const [putAway, setPutAway] = useState<string | null>(null);
+  const offered = useMemo(
+    () => (reply && reply.key !== putAway && slash.commands ? suggestedCommands(reply.text, slash.commands) : []),
+    [reply, putAway, slash.commands]
+  );
   // Enter sends at a keyboard; on a phone it is the only way to start a new line, so the button sends.
   const coarse = useMemo(() => window.matchMedia?.("(pointer: coarse)").matches ?? false, []);
 
@@ -1508,9 +1524,35 @@ function Composer({
     setImages([]);
     setQuote(undefined);
     onSent();
-    // A bare /model, /config, /context… answers in the terminal; the chat would show nothing.
+    showDialog(body);
+  };
+
+  // A bare /model, /config, /context… answers in the terminal; the chat would show nothing.
+  const showDialog = (body: string) => {
     const bare = body.match(/^\/(\S+)$/);
     if (bare && slash.commands?.find((c) => c.name === bare[1])?.dialog) onShowTerminal();
+  };
+
+  // A command the reply proposed goes as it is, on its own: what is written in the box stays there.
+  const runCommand = async (command: string) => {
+    if (sending || blocked) return;
+    const term = terminalRef.current;
+    if (!term?.isReady()) {
+      setError("The terminal isn't connected yet. Try again in a moment.");
+      return;
+    }
+    setSending(true);
+    setError(null);
+    const ok = await term.sendMessage({ text: command, imagePaths: [] });
+    setSending(false);
+    if (!ok) {
+      setError("The terminal disconnected before the command went. Try again in a moment.");
+      return;
+    }
+    // Gone at once, not when the chat next reads the turn it started: a second click would send it again.
+    setPutAway(reply?.key ?? null);
+    onSent();
+    showDialog(command);
   };
 
   // Ctrl+Shift+Enter puts the message in the session's postponed pool instead, as it does in the full-size
@@ -1541,6 +1583,14 @@ function Composer({
       <div className="relative mx-auto w-full max-w-3xl">
         <SlashSuggestions slash={slash} />
         {error && <p className="mb-1.5 text-xs text-destructive">{error}</p>}
+        {offered.length > 0 && !blocked && (
+          <OfferedCommands
+            commands={offered}
+            disabled={sending}
+            onRun={(c) => void runCommand(c)}
+            onPutAway={() => setPutAway(reply?.key ?? null)}
+          />
+        )}
         {quote && (
           <div className="mb-1.5 flex items-start gap-2 rounded-md border-l-2 border-primary bg-muted/60 py-1 pl-2.5 pr-1 text-xs">
             <Reply className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
@@ -1699,6 +1749,91 @@ function Composer({
       </div>
     </div>
   );
+}
+
+/**
+ * The slash commands Claude's reply proposes ("to carry on, run `/impl NM-0008`"), over the message box:
+ * each to run — sent to Claude as if typed — or to copy.
+ */
+function OfferedCommands({
+  commands,
+  disabled,
+  onRun,
+  onPutAway,
+}: {
+  commands: string[];
+  disabled: boolean;
+  onRun: (command: string) => void;
+  onPutAway: () => void;
+}) {
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const t = window.setTimeout(() => setCopied(null), 1500);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+  return (
+    // The icon and × hold the ends; a long command wraps the others under it, between them.
+    <div className="mb-1.5 flex items-start gap-1.5">
+      <span title="Commands Claude's reply proposes" className="flex h-6 shrink-0 items-center text-muted-foreground">
+        <TerminalSquare className="size-3.5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        {commands.map((c) => (
+          <span key={c} className="flex h-6 min-w-0 max-w-full items-stretch overflow-hidden rounded-md border bg-muted/60 text-xs">
+            <code title={c} className="min-w-0 truncate px-2 font-mono leading-[22px]">
+              {c}
+            </code>
+            <button
+              type="button"
+              title={`Send ${c} to Claude`}
+              disabled={disabled}
+              className="flex shrink-0 items-center gap-1 border-l px-1.5 hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+              onClick={() => onRun(c)}
+            >
+              <Play className="size-3" /> Run
+            </button>
+            <button
+              type="button"
+              title="Copy"
+              aria-label={`Copy ${c}`}
+              className="flex shrink-0 items-center border-l px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => void writeToClipboard(c).then((ok) => ok && setCopied(c))}
+            >
+              {copied === c ? <Check className="size-3" /> : <Copy className="size-3" />}
+            </button>
+          </span>
+        ))}
+      </div>
+      <button
+        type="button"
+        title="Put these away"
+        className="flex h-6 shrink-0 items-center px-0.5 text-muted-foreground hover:text-foreground"
+        onClick={onPutAway}
+      >
+        <X className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** What Claude wrote in its latest turn, after the last thing sent to it; keyed by its last text. */
+interface LatestReply {
+  key: string;
+  text: string;
+}
+
+function latestReply(items: ChatItem[]): LatestReply | null {
+  const parts: string[] = [];
+  let key: string | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "user" || it.kind === "command") break;
+    if (it.kind !== "assistant") continue;
+    key ??= it.key;
+    parts.unshift(it.text);
+  }
+  return key === null ? null : { key, text: parts.join("\n\n") };
 }
 
 /** Whether Ctrl (⌘ on a Mac) and Shift are held together: the postpone chord, short of its Enter. */

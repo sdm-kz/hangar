@@ -93,3 +93,53 @@ export function insertCommand(
     caret: token.start + inserted.length,
   };
 }
+
+// Most commands offered from one reply: a reply that names more is describing them, not proposing them.
+const MAX_SUGGESTED = 3;
+
+/**
+ * The slash commands a reply of Claude's proposes running — "to carry on, run `/impl NM-0008`" — to be
+ * offered by the message box. Two forms count, and only for a command the session has:
+ * - a code span, or a fenced block of one line, that is a command and nothing else: whole, with its
+ *   arguments;
+ * - a command named in the prose ("then /review it"): the name alone, since where its arguments end
+ *   can't be told.
+ * In the order the reply names them, each once, the last few when it names more.
+ */
+export function suggestedCommands(text: string, commands: SlashCommand[]): string[] {
+  if (!commands.length || !text.includes("/")) return [];
+  const names = new Set(commands.map((c) => c.name.toLowerCase()));
+  const known = (line: string) => {
+    const m = line.match(/^\/([^\s/]+)(?:\s|$)/);
+    return !!m && names.has(m[1].toLowerCase());
+  };
+  const found: { at: number; command: string }[] = [];
+  // Fenced blocks first, then spans in what is left; each is blanked out once read, so the prose scan
+  // after them doesn't read a command (or half of one) a second time.
+  let prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n {0,3}\1[`~]*[ \t]*$/gm, (all, _f, body: string, at: number) => {
+    const line = body.trim();
+    if (!line.includes("\n") && known(line)) found.push({ at, command: line.replace(/\s+/g, " ") });
+    return " ".repeat(all.length);
+  });
+  prose = prose.replace(/(`+)([^`\n]|[^`\n][^\n]*?[^`\n])\1(?!`)/g, (all, _t, body: string, at: number) => {
+    const line = body.trim();
+    if (!line.includes("\n") && known(line)) found.push({ at, command: line.replace(/\s+/g, " ") });
+    return " ".repeat(all.length);
+  });
+  // Bold or a quote around a name in the prose is not part of it, nor the full stop after it — but a
+  // plugin command's own colon is (/design:critique).
+  for (const m of prose.matchAll(/(^|[\s(*_"'«“])\/([^\s/]+)(?=\s|$)/g)) {
+    const name = m[2].replace(/[)*_"'»”.,;:!?]+$/, "");
+    if (names.has(name.toLowerCase())) found.push({ at: (m.index ?? 0) + m[1].length, command: `/${name}` });
+  }
+  found.sort((a, b) => a.at - b.at);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const { command } of found) {
+    const k = command.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(command);
+  }
+  return out.slice(-MAX_SUGGESTED);
+}

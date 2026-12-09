@@ -113,7 +113,10 @@ screenshot is this session as a chat):
   Enter again to run it. It works anywhere in the text (a word that starts with `/`, at the caret), and
   in the postponed pool's box and the full-size composer too, and every command in the text that Claude
   knows is tinted, so a typo'd one stands out before it is sent. A command that answers in the terminal (`/model`, `/config`, `/context`…)
-  switches to it when sent. Typing `@` suggests files, as Claude Code's own box does: the session's
+  switches to it when sent. When Claude's finished reply proposes a slash command the session has
+  (`` `/impl NM-0008` `` in a code span, arguments and all, or a bare `/review` in the prose), it is
+  offered over the message box with **Run** (sends it to Claude as it is, leaving what you have written
+  in the box) and **Copy**; × puts the offer away, and it goes on its own once anything is sent. Typing `@` suggests files, as Claude Code's own box does: the session's
   folder listed (a folder taken goes on into it), or a name looked for anywhere under it; the file goes
   in as `@path`, relative to the session's folder (quoted when it has a space), for Claude to read when
   the message arrives. The same boxes take it. Typing `#` suggests the other sessions running on the
