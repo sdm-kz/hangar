@@ -148,7 +148,9 @@ screenshot is this session as a chat):
   session, the terminal included) opens them as a **Notes** tab, which splits, moves and closes like any
   other; closing it puts the notes away and keeps them. **Edit** writes them in an editor that highlights
   the Markdown and wraps long lines; **Preview** shows them rendered, and a `- [ ]` task's box ticks it in
-  the text, so the notes double as the session's to-do list. They save as you type (the tab says when
+  the text, so the notes double as the session's to-do list. Both zoom, as the chat does: the buttons in
+  the corner, Ctrl/⌘ with + − 0, or Ctrl/⌘-wheel, at one size for every session's notes, remembered. They
+  save as you type (the tab says when
   they were last saved), and they are there on every device: a change made on another one shows up by
   itself, and if it lands while you have edits of your own not saved yet, a bar says so and offers
   **Load theirs** or **Keep mine** rather than either side losing what it wrote. The button is filled and
