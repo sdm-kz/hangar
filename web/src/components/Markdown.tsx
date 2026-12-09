@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -22,6 +24,7 @@ import { useHtml } from "@/lib/useHtml";
 import { TocPanel, type TocItem } from "./TocPanel";
 import { CopyButton } from "./CopyPathButton";
 import { isShellLanguage, RunInShellButton } from "./RunInShell";
+import { CommandCode } from "./ChatCommand";
 
 /**
  * Shared markdown renderer for file previews (FileBrowser + ServerFileViewer): GFM plus inline
@@ -415,10 +418,17 @@ const components: Components = {
 const CORNER_BUTTON =
   "grid size-6 select-none place-items-center rounded-md border bg-background/80 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/code:opacity-100 [@media(pointer:coarse)]:opacity-100";
 
+// A <code> is inside a code block: it is the block, not a span in the text.
+const InBlock = createContext(false);
+
 // The same, with a copy button on each code block. The button sits outside the <pre>, which scrolls
 // sideways, so that it stays in the corner; the wrapper takes over the block's margins for it.
+// A code span that is a slash command gets Run and Copy on hover, where the chat provides them.
 const copyComponents: Components = {
   ...components,
+  code({ node, ...props }) {
+    return <SpanCode text={node ? hastText(node) : ""} {...props} />;
+  },
   pre({ node, children, ...props }) {
     const code = mermaidSource(node);
     if (code !== null) return <MermaidDiagram code={code} />;
@@ -427,7 +437,9 @@ const copyComponents: Components = {
     const text = () => (node ? hastText(node).replace(/\n$/, "") : "");
     return (
       <div className="group/code relative my-5 [&>pre]:my-0">
-        <pre {...props}>{children}</pre>
+        <pre {...props}>
+          <InBlock.Provider value={true}>{children}</InBlock.Provider>
+        </pre>
         {node && (
           <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
             {/* Only where a session hands over its shells (see RunInShell), and only for a command. */}
@@ -439,6 +451,10 @@ const copyComponents: Components = {
     );
   },
 };
+
+function SpanCode({ text, ...props }: ComponentProps<"code"> & { text: string }) {
+  return useContext(InBlock) ? <code {...props} /> : <CommandCode text={text} {...props} />;
+}
 
 /**
  * A ```markdown block, rendered in a frame that marks where it starts and ends, or — switched — as

@@ -113,10 +113,7 @@ screenshot is this session as a chat):
   Enter again to run it. It works anywhere in the text (a word that starts with `/`, at the caret), and
   in the postponed pool's box and the full-size composer too, and every command in the text that Claude
   knows is tinted, so a typo'd one stands out before it is sent. A command that answers in the terminal (`/model`, `/config`, `/context`…)
-  switches to it when sent. When Claude's finished reply proposes a slash command the session has
-  (`` `/impl NM-0008` `` in a code span, arguments and all, or a bare `/review` in the prose), it is
-  offered over the message box with **Run** (sends it to Claude as it is, leaving what you have written
-  in the box) and **Copy**; × puts the offer away, and it goes on its own once anything is sent. Typing `@` suggests files, as Claude Code's own box does: the session's
+  switches to it when sent. Typing `@` suggests files, as Claude Code's own box does: the session's
   folder listed (a folder taken goes on into it), or a name looked for anywhere under it; the file goes
   in as `@path`, relative to the session's folder (quoted when it has a space), for Claude to read when
   the message arrives. The same boxes take it. Typing `#` suggests the other sessions running on the
@@ -338,6 +335,12 @@ screenshot is this session as a chat):
   shell opens beside the chat, and the block goes in once its prompt is up. The shell's tab is brought
   forward when that leaves the chat on screen; otherwise a **Ran in PowerShell · Show** note by the
   block says where it went.
+
+  **Run a slash command from the chat** — a code span in Claude's reply that is a command the session
+  has (`` `/impl NM-0008` ``, arguments and all) shows **Run** and **Copy** over it on hover (a tap on a
+  phone). Run sends it to Claude as if typed in the message box, leaving what is written there; a
+  command that answers in the terminal (`/context`, `/model`…) switches to it. While Claude waits on
+  an answer to a question, Run is off until it has one; in a closed session only Copy is offered.
 - **Web links** — the page a session is working *from* — the issue, the PR, the spec — pinned
   to its tab bar by the **+** at the end of the row. Paste an address (the `https://` is optional);
   the page is named and given its favicon automatically, and clicking its tab shows it in the pane
