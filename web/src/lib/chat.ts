@@ -380,6 +380,30 @@ export function toolSummary(input: string | null): string {
   return s.split("\n")[0];
 }
 
+/** What Claude handed the user with a SendUserFile call: the files' paths and the words it sent them with. */
+export interface SentFiles {
+  /** As Claude wrote them: absolute, or relative to the session's folder. */
+  files: string[];
+  caption: string;
+}
+
+/** A SendUserFile call's files and caption, or null when its input can't be read (cut short, or not that tool's). */
+export function sentFiles(input: string | null): SentFiles | null {
+  if (!input) return null;
+  let o: unknown;
+  try {
+    o = JSON.parse(input);
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== "object") return null;
+  const { files, caption } = o as { files?: unknown; caption?: unknown };
+  if (!Array.isArray(files)) return null;
+  const paths = files.filter((f): f is string => typeof f === "string" && !!f.trim());
+  if (!paths.length) return null;
+  return { files: paths, caption: typeof caption === "string" ? caption.trim() : "" };
+}
+
 /** A tool call's input as something to read: the JSON pretty-printed, or as it came when it was cut short. */
 export function prettyInput(input: string | null): string {
   if (!input) return "";

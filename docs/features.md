@@ -77,7 +77,9 @@ screenshot is this session as a chat):
   the message. A ```` ```markdown ```` block in a reply (a drafted ticket or PR
   description) is shown rendered in a frame, with a switch to its source and a button that copies it.
   An image a reply shows by its path on disk (a screenshot Claude took, say) is shown too, a relative
-  path starting in the session's folder. It is read from the transcript Claude writes as it goes
+  path starting in the session's folder. Files Claude sends you (SendUserFile) show up as sent rather than as
+  a tool call: the caption it gave, the pictures large (a click opens them full size, ← and → going
+  through the rest), any other file as a chip that downloads it. It is read from the transcript Claude writes as it goes
   (`~/.claude/projects/…/<conversation>.jsonl`), and what you write goes into the terminal the way
   typing it there would, so the terminal stays the session and switching loses nothing. A turn can be
   stopped from the chat, a tool permission answered with **Allow** / **Deny**, and a question Claude asks

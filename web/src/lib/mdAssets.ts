@@ -52,6 +52,15 @@ export function mdAssetUrl(
   } catch {
     /* malformed escape — take the src as written */
   }
-  const isAbsolute = /^[a-zA-Z]:[\\/]/.test(path) || /^[/\\]/.test(path);
-  return toUrl(isAbsolute ? path : joinPath(dir, path));
+  return toUrl(resolvePath(dir, path));
+}
+
+/** True for a path that starts at a root: a drive ("G:\…") or a slash. */
+export function isAbsolutePath(path: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(path) || /^[/\\]/.test(path);
+}
+
+/** `path` as it is on the server: as written when absolute, else taken from `dir`. */
+export function resolvePath(dir: string, path: string): string {
+  return isAbsolutePath(path) ? path : joinPath(dir, path);
 }

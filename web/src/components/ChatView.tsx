@@ -8,6 +8,7 @@ import {
   Circle,
   Clock,
   CornerDownRight,
+  Download,
   ImageIcon,
   Inbox,
   Loader2,
@@ -42,6 +43,7 @@ import {
   keepSameItems,
   prettyInput,
   queuedMessages,
+  sentFiles,
   toolSummary,
   type ChatImageRef,
   type ChatItem,
@@ -49,6 +51,8 @@ import {
 } from "@/lib/chat";
 import { attachError, insertPaths, placeCaret, uploadAttachments, useFileDrop } from "@/lib/attach";
 import { DropCue } from "./DropCue";
+import { fileKind } from "@/lib/fileKind";
+import { isAbsolutePath, resolvePath } from "@/lib/mdAssets";
 import type { PostponedImage } from "@/lib/postponed";
 import type { ChatEntry, SessionStatus, SlashCommand } from "@/types";
 import { ChatCommandContext, commandName, type ChatCommandApi } from "./ChatCommand";
@@ -260,6 +264,10 @@ export function ChatView({
           : null,
       open: (src, name, gallery) => setPreview({ src, name, gallery }),
       dir: workingDirectory,
+      file: (path, download) =>
+        workingDirectory || isAbsolutePath(path)
+          ? api.serverFileUrl(resolvePath(workingDirectory ?? "", path), download)
+          : null,
     }),
     [api, sessionId, conversation, workingDirectory]
   );
@@ -1131,6 +1139,8 @@ interface ChatImageSource {
   open: (src: string, name: string, gallery?: LightboxImage[]) => void;
   /** The session's folder: an image a reply's Markdown shows is read from the disk, its path from here. */
   dir?: string;
+  /** A file on the session's disk (absolute, or relative to its folder) by URL; null when there's no telling where. */
+  file: (path: string, download?: boolean) => string | null;
 }
 
 // Memoized: the chat redraws on every key typed in find and on every read of the transcript, and a row
@@ -1216,8 +1226,12 @@ const ChatRow = memo(function ChatRow({
           <div className="whitespace-pre-wrap break-words text-xs italic">{item.text}</div>
         </Fold>
       );
-    case "tool":
+    case "tool": {
+      // Files Claude sent the user are shown as sent, not as a call; a failed send stays a card, with its error.
+      const sent = item.name === "SendUserFile" && !item.result?.isError ? sentFiles(item.input) : null;
+      if (sent) return <SentFilesRow files={sent.files} caption={sent.caption} source={images} />;
       return <ToolCard item={item} sessionBusy={sessionBusy} images={images} />;
+    }
   }
 });
 
@@ -1278,17 +1292,98 @@ function ChatImages({
   );
 }
 
-function ChatThumb({ src, label, onOpen }: { src: string; label: string; onOpen: () => void }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <ImagePlaceholder label={label} />;
+/**
+ * What Claude sent the user (SendUserFile) — the screenshot, the report — shown the way a messenger shows
+ * what it was sent: the words it came with, the pictures large enough to read, any other file as a chip
+ * that downloads it. They are read from the session's disk, where Claude sent them from.
+ */
+function SentFilesRow({ files, caption, source }: { files: string[]; caption: string; source: ChatImageSource }) {
+  const pictures = files.filter((f) => fileKind(f) === "image");
+  const others = files.filter((f) => fileKind(f) !== "image");
+  const gallery = pictures.flatMap((f) => {
+    const src = source.file(f);
+    return src ? [{ src, name: baseName(f) }] : [];
+  });
   return (
-    <button type="button" title={`Open ${label.toLowerCase()}`} onClick={onOpen} className="rounded-md">
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Paperclip className="size-3.5 shrink-0" />
+        <span className="min-w-0 break-words">
+          {caption || (files.length > 1 ? `Sent you ${files.length} files` : "Sent you a file")}
+        </span>
+      </div>
+      {pictures.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {pictures.map((f, i) => {
+            const src = source.file(f);
+            const name = baseName(f);
+            return src ? (
+              <ChatThumb key={i} src={src} label={name} large onOpen={() => source.open(src, name, gallery)} />
+            ) : (
+              <ImagePlaceholder key={i} label={name} large />
+            );
+          })}
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {others.map((f, i) => {
+            const href = source.file(f, true);
+            const name = baseName(f);
+            const chip = (
+              <>
+                <Download className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate">{name}</span>
+              </>
+            );
+            const cls = "flex max-w-full items-center gap-1.5 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs";
+            return href ? (
+              <a key={i} href={href} download={name} title={`Download ${f}`} className={cn(cls, "hover:bg-muted")}>
+                {chip}
+              </a>
+            ) : (
+              <span key={i} title={f} className={cls}>
+                {chip}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChatThumb({
+  src,
+  label,
+  onOpen,
+  large,
+}: {
+  src: string;
+  label: string;
+  onOpen: () => void;
+  /** A picture sent to be looked at, not a thumbnail of one: as large as the chat leaves room for. */
+  large?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  // A large one holds a fixed box while it loads, then takes its own shape up to that height: a wide,
+  // short picture in the box would sit in a band of empty space.
+  const [loaded, setLoaded] = useState(false);
+  if (failed) return <ImagePlaceholder label={label} large={large} />;
+  return (
+    <button type="button" title={`Open ${label.toLowerCase()}`} onClick={onOpen} className="max-w-full rounded-md">
       <img
         src={src}
         alt={label}
         loading="lazy"
         decoding="async"
-        className="h-28 w-auto max-w-[14rem] cursor-zoom-in rounded-md border bg-background object-cover"
+        className={cn(
+          "w-auto cursor-zoom-in rounded-md border bg-background",
+          large
+            ? cn("max-w-full object-contain", loaded ? "h-auto max-h-72" : "h-72 min-w-48")
+            : "h-28 max-w-[14rem] object-cover"
+        )}
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
     </button>
@@ -1296,11 +1391,14 @@ function ChatThumb({ src, label, onOpen }: { src: string; label: string; onOpen:
 }
 
 // An image that can't be shown — its node is too old to say where it is, or it is gone from the transcript.
-function ImagePlaceholder({ label }: { label: string }) {
+function ImagePlaceholder({ label, large }: { label: string; large?: boolean }) {
   return (
     <span
       title={label}
-      className="flex h-28 w-20 items-center justify-center rounded-md border border-dashed text-muted-foreground"
+      className={cn(
+        "flex items-center justify-center rounded-md border border-dashed text-muted-foreground",
+        large ? "h-72 w-48" : "h-28 w-20"
+      )}
     >
       <ImageIcon className="size-5" />
     </span>
