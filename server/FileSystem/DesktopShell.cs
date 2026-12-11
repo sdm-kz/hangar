@@ -17,8 +17,8 @@ namespace Hangar.Server.FileSystem;
 /// the gate for an instance with no password and is held that strictly for it. Here the caller is already
 /// signed in (the token middleware sits in front of all of <c>/api</c>), and the question is only where their
 /// screen is. So a browser on this machine that reaches it by its LAN or tailnet address counts as well as
-/// one on <c>localhost</c>. A reverse proxy on this machine still doesn't: it connects from here on behalf
-/// of someone who isn't.</para>
+/// one on <c>localhost</c>, and so does one behind a reverse proxy on the home network or tailnet that says
+/// it is forwarding for this machine.</para>
 /// <para>Opening a file runs whatever the system has registered for it, and for a program that is the
 /// program itself. Hangar won't do that from a click in a browser (<see cref="IsProgram"/>): showing it in
 /// the file manager is always offered, and running it is one double-click from there.</para>
@@ -67,19 +67,38 @@ public static class DesktopShell
 
     /// <summary>
     /// Whether the browser that sent this runs on this machine: it connects from loopback or from one of this
-    /// machine's own addresses, and through no proxy.
+    /// machine's own addresses, or a reverse proxy on a private network says it is forwarding for one of them.
     /// </summary>
+    /// <remarks>
+    /// The proxy case is the PC reached by its public name (<c>https://hangar.example</c>) from a browser on that
+    /// PC, with Caddy on another box of the home network in between: the connection is the proxy's, and only
+    /// the address it appended to <c>X-Forwarded-For</c> (or <c>Forwarded: for=</c>) says whose screen this is.
+    /// A forwarded loopback address counts only from a proxy on this machine, since on any other it is that
+    /// machine's own. Anyone on the network could send such a header straight here, but only once signed in,
+    /// and then they hold a terminal on this machine anyway: this decides where a window would appear, not
+    /// who may act.
+    /// </remarks>
     public static bool FromThisMachine(HttpContext ctx)
     {
-        foreach (var header in LocalRequest.ProxyHeaders)
-            if (ctx.Request.Headers.ContainsKey(header)) return false;
         // A paired node calling, or relaying its own visitor: from this machine, perhaps (a second instance, a
         // WSL or container peer), but for someone who is at that node, not here.
         if (TokenAuthMiddleware.PeerOf(ctx) is not null || ctx.Request.Headers.ContainsKey(Nodes.NodeProxy.ViaHeader))
             return false;
-        if (ctx.Connection.RemoteIpAddress is not { } remote) return false;
-        if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
-        if (IPAddress.IsLoopback(remote)) return true;
+        if (ctx.Connection.RemoteIpAddress is not { } connected) return false;
+        var remote = Plain(connected);
+        var direct = IPAddress.IsLoopback(remote) || IsOwnAddress(remote);
+
+        if (!LocalRequest.ProxyHeaders.Any(header => ctx.Request.Headers.ContainsKey(header))) return direct;
+        if (!direct && !IsPrivate(remote)) return false;
+        if (LoginThrottle.ForwardedClient(ctx.Request) is not { } forwarded) return false;
+        var client = Plain(forwarded);
+        return IPAddress.IsLoopback(client) ? direct : IsOwnAddress(client);
+    }
+
+    private static IPAddress Plain(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    private static bool IsOwnAddress(IPAddress remote)
+    {
         try
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
@@ -87,7 +106,7 @@ public static class DesktopShell
                 if (nic.OperationalStatus != OperationalStatus.Up) continue;
                 foreach (var address in nic.GetIPProperties().UnicastAddresses)
                 {
-                    var own = address.Address.IsIPv4MappedToIPv6 ? address.Address.MapToIPv4() : address.Address;
+                    var own = Plain(address.Address);
                     // Link-local IPv6 carries a scope id the remote end may not; compare the address alone.
                     if (own.AddressFamily == remote.AddressFamily
                         && own.GetAddressBytes().AsSpan().SequenceEqual(remote.GetAddressBytes()))
@@ -97,6 +116,16 @@ public static class DesktopShell
         }
         catch (NetworkInformationException) { }
         return false;
+    }
+
+    /// <summary>A home or tailnet address: RFC 1918, CGNAT (100.64/10, where Tailscale lives), link-local, IPv6 ULA.</summary>
+    private static bool IsPrivate(IPAddress address)
+    {
+        var b = address.GetAddressBytes();
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            return b[0] == 10 || (b[0] == 172 && (b[1] & 0xF0) == 16) || (b[0] == 192 && b[1] == 168)
+                   || (b[0] == 100 && (b[1] & 0xC0) == 64) || (b[0] == 169 && b[1] == 254);
+        return (b[0] & 0xFE) == 0xFC || address.IsIPv6LinkLocal;
     }
 
     /// <summary>

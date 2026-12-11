@@ -310,10 +310,11 @@ screenshot is this session as a chat):
   - **Open on this computer** — in a browser on the machine Hangar runs on, the file viewer's header
     has **Show in Explorer** (Reveal in Finder on a Mac), which opens the file's folder with the file
     selected, and **Open in its app**, which opens it in whatever the system has for that kind of file.
-    A row of either Files tree has the first as a hover action, for folders too. They aren't offered
-    anywhere else (a phone, another computer, behind a reverse proxy or `tailscale serve`, a paired
-    machine's files, a Hangar run as a Windows service): the window would open on a screen nobody is
-    looking at. Programs (`.exe`, `.bat`, `.ps1`, `.msi`, `.lnk` and the like) are shown, never run.
+    A row of either Files tree has the first as a hover action, for folders too. Reaching Hangar by a
+    public name through a reverse proxy on the home network or tailnet (Caddy on a NAS, `tailscale
+    serve`) still counts, as long as the proxy's `X-Forwarded-For` names this machine. They aren't
+    offered anywhere else (a phone, another computer, a paired machine's files, a Hangar run as a
+    Windows service): the window would open on a screen nobody is looking at. Programs (`.exe`, `.bat`, `.ps1`, `.msi`, `.lnk` and the like) are shown, never run.
   - **Linked folders** — attach extra folders to a session and browse/edit them from the same panel
     via the root picker. Saved server-side against the session's working folder, so they survive a
     restart (and a resumed session's new id).

@@ -100,7 +100,7 @@ public sealed class LoginThrottle
         return remote is null ? "?" : Bucket(remote);
     }
 
-    private static IPAddress? ForwardedClient(HttpRequest request)
+    internal static IPAddress? ForwardedClient(HttpRequest request)
     {
         var xff = request.Headers["X-Forwarded-For"].ToString()
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
