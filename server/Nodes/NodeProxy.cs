@@ -26,10 +26,10 @@ public sealed class NodeProxy
     public const string ViaHeader = "X-Hangar-Via";
 
     // Never through someone else: a session's own calls go to its own node via HANGAR_URL, the hooks the same,
-    // pairing is between two nodes and a person, the login is per node, and the automation API has a key of
-    // its own.
+    // pairing is between two nodes and a person, the login is per node, the automation API has a key of
+    // its own, and a node's desktop is for whoever sits at that node.
     private static readonly string[] LocalOnly =
-        ["/api/self", "/api/hooks", "/api/nodes", "/api/node", "/api/auth", "/api/external", "/api/daemon"];
+        ["/api/self", "/api/hooks", "/api/nodes", "/api/node", "/api/auth", "/api/external", "/api/daemon", "/api/desktop"];
 
     private readonly IHttpForwarder _forwarder;
     private readonly PeerStore _peers;

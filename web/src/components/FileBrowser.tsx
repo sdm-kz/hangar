@@ -56,6 +56,7 @@ import {
   type CommitSelection,
 } from "./GitHistory";
 import {
+  AppWindow,
   Box,
   Check,
   ChevronDown,
@@ -94,6 +95,7 @@ import {
   X,
 } from "lucide-react";
 import { writeToClipboard } from "@/lib/clipboard";
+import { useDesktop } from "@/lib/desktop";
 import { isFullPath, nativePath } from "@/lib/paths";
 import { ServerFileViewer } from "./ServerFileViewer";
 import { CopyPathButton } from "./CopyPathButton";
@@ -127,6 +129,7 @@ interface RowHandlers {
   select: (entry: FileEntry, newTab?: boolean) => void;
   toggleDir: (path: string) => void; // a folder of the Files tree
   pickDir: (path: string) => void; // the folder Upload targets
+  reveal: (path: string) => void; // shown in Explorer / Finder, on this machine's desktop
 }
 
 // The tree around the rows, threaded down to each level (rename inline, delete, new folder inside a dir).
@@ -139,6 +142,8 @@ interface RowActions {
   // Rows can be dragged onto a folder to move them (the tree only); `over` is the folder a drop
   // would land in. See useTreeDrag.
   drag?: { over: string | null };
+  // What showing a row in the desktop's file manager is called there; null where it isn't offered.
+  revealLabel: string | null;
   on: RowHandlers;
 }
 
@@ -152,6 +157,7 @@ interface RowState {
   discardable: boolean;
   dragOn: boolean; // rows can be dragged here
   dropTarget: boolean;
+  revealLabel: string | null;
 }
 
 function rowState(actions: RowActions, entry: FileEntry): RowState {
@@ -163,6 +169,7 @@ function rowState(actions: RowActions, entry: FileEntry): RowState {
     discardable: actions.canDiscard(entry),
     dragOn: !!actions.drag,
     dropTarget: entry.isDir && actions.drag?.over === entry.path,
+    revealLabel: actions.revealLabel,
   };
 }
 
@@ -296,6 +303,7 @@ export const FileBrowser = forwardRef<
   ref
 ) {
   const api = useApi();
+  const desktop = useDesktop();
   const uiKey = useSessionKey(sessionId);
   const { guardActiveEdits } = tabs;
   if (previewPath !== undefined) previewOnly = true;
@@ -1032,6 +1040,7 @@ export const FileBrowser = forwardRef<
     select: selectFile,
     toggleDir: toggleFilesDir,
     pickDir: setUploadDir,
+    reveal: (p) => void desktop.run("reveal", `${(rootDir || workingDirectory).replace(/[/\\]+$/, "")}/${p}`),
   };
   const rowHandlers = useMemo<RowHandlers>(
     () => ({
@@ -1045,10 +1054,18 @@ export const FileBrowser = forwardRef<
       select: (e, t) => rowHandlerImpl.current.select(e, t),
       toggleDir: (p) => rowHandlerImpl.current.toggleDir(p),
       pickDir: (p) => rowHandlerImpl.current.pickDir(p),
+      reveal: (p) => rowHandlerImpl.current.reveal(p),
     }),
     []
   );
-  const rowActions: RowActions = { readOnly, renamingPath, canDiscard, mark, on: rowHandlers };
+  const rowActions: RowActions = {
+    readOnly,
+    renamingPath,
+    canDiscard,
+    mark,
+    revealLabel: desktop.labels?.reveal ?? null,
+    on: rowHandlers,
+  };
   // Dragging is the tree's alone: a search result or a changed file has no folder around it on
   // screen to be dropped into, and another worktree is browsed read-only.
   const treeDragOn = !readOnly && !changesView && !query.trim();
@@ -1544,6 +1561,7 @@ export const FileBrowser = forwardRef<
             {deleteError}
           </p>
         )}
+        {desktop.error && <p className="mx-2 mb-1 text-[10px] text-destructive">{desktop.error}</p>}
 
         {/* The commits view: the history alone, filling what the tree would. */}
         {commitsView ? (
@@ -2326,6 +2344,7 @@ const Row = forwardRef<
     discardable,
     dragOn,
     dropTarget,
+    revealLabel,
   },
   ref
 ) {
@@ -2434,6 +2453,18 @@ const Row = forwardRef<
                 path={entry.path}
                 className="rounded p-0.5 hover:bg-background hover:text-foreground"
               />
+              {revealLabel && (
+                <button
+                  className="rounded p-0.5 hover:bg-background hover:text-foreground"
+                  title={revealLabel}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    on.reveal(entry.path);
+                  }}
+                >
+                  <FolderOpen className="size-3.5" />
+                </button>
+              )}
               {/* Start a selection with this row in it. Only before the mode is on: once it is, every
                   row carries its own box on the left and a second one here would be a second answer. */}
               {!readOnly && !selectMode && (
@@ -2555,6 +2586,7 @@ function FilePreview({
 }) {
   const api = useApi();
   const uiKey = useSessionKey(sessionId);
+  const desktop = useDesktop();
   const [text, setText] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "toolarge">("idle");
   const [view, setView] = useState<"preview" | "diff">("preview");
@@ -3229,6 +3261,31 @@ function FilePreview({
       ),
       menu: [{ id: "fullscreen", label: "Full screen", icon: <Maximize2 className="size-4" />, onClick: () => setFullscreen(true) }],
     });
+  // This machine's desktop, for a browser sitting at it: the file selected in Explorer / Finder, or opened
+  // in the app the system has for it (see lib/desktop).
+  if (desktop.labels) {
+    const { reveal, open } = desktop.labels;
+    const doReveal = () => void desktop.run("reveal", absPath);
+    const doOpen = () => void desktop.run("open", absPath);
+    previewTools.push({
+      id: "desktop-reveal",
+      inline: (
+        <Button variant="outline" size="sm" className="h-7 w-7 px-0" title={reveal} onClick={doReveal}>
+          <FolderOpen className="size-4" />
+        </Button>
+      ),
+      menu: [{ id: "desktop-reveal", label: reveal, icon: <FolderOpen className="size-4" />, onClick: doReveal }],
+    });
+    previewTools.push({
+      id: "desktop-open",
+      inline: (
+        <Button variant="outline" size="sm" className="h-7 w-7 px-0" title={open} onClick={doOpen}>
+          <AppWindow className="size-4" />
+        </Button>
+      ),
+      menu: [{ id: "desktop-open", label: open, icon: <AppWindow className="size-4" />, onClick: doOpen }],
+    });
+  }
   // Standalone full-page preview in its own browser tab; survives a refresh there. The URL is read
   // at click time: the app's deep-link params ride along, and they move without re-rendering this.
   // That page reads this node's disk, so a peer's file doesn't get one (plans/multi-node.md §6).
@@ -3318,6 +3375,7 @@ function FilePreview({
           </>
         ) : (
           <>
+            {desktop.error && <span className="max-w-64 truncate text-xs text-destructive" title={desktop.error}>{desktop.error}</span>}
             {/* Everything but the way out of full screen, which must never hide in a menu. What doesn't
                 fit beside the file name moves into a "more" menu, from the end. */}
             <OverflowToolbar

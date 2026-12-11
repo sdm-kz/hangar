@@ -33,7 +33,7 @@ public static class LocalRequest
 {
     // What a reverse proxy or tunnel adds to say who, or what, it is forwarding for. Any one of them marks the
     // request as remote.
-    private static readonly string[] ProxyHeaders =
+    internal static readonly string[] ProxyHeaders =
     [
         "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Server",
         "Forwarded", "Via", "X-Real-IP", "X-Original-Host", "X-Client-IP", "True-Client-IP", "CF-Connecting-IP",

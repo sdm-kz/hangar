@@ -116,6 +116,12 @@ export type SchedulePatch = Partial<
   Omit<SessionSchedule, "id" | "lastFiredAt" | "runCount" | "history">
 >;
 
+/** See {@link Api.desktop}. */
+export interface DesktopInfo {
+  available: boolean;
+  os: "windows" | "macos" | "linux";
+}
+
 class ApiError extends Error {
   /** `body` is the error's JSON, for the few callers that read more than its `error`. */
   constructor(public status: number, message: string, public body?: unknown) {
@@ -499,6 +505,21 @@ function createApi(base: string) {
     },
     fsDelete(path: string): Promise<void> {
       return request("/api/fs/delete", { method: "POST", body: JSON.stringify({ path }) });
+    },
+    /**
+     * Whether this browser sits at the node's own desktop, where the node can show a file in Explorer or
+     * Finder and open it in its app — the window opens on that machine's screen, so nowhere else is it any use.
+     */
+    desktop(): Promise<DesktopInfo> {
+      return request("/api/desktop");
+    },
+    /** Show a file or folder selected in its folder, in the node's file manager. */
+    desktopReveal(path: string): Promise<void> {
+      return request("/api/desktop/reveal", { method: "POST", body: JSON.stringify({ path }) });
+    },
+    /** Open a file in the app the node's system has for it (programs aside: those it won't run). */
+    desktopOpen(path: string): Promise<void> {
+      return request("/api/desktop/open", { method: "POST", body: JSON.stringify({ path }) });
     },
     /** Move files and folders into another folder, by absolute path; per path, like a paste. */
     fsMove(paths: string[], folder: string): Promise<TransferResult> {

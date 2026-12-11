@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { useApi, useNodeId } from "@/lib/node";
+import { useDesktop } from "@/lib/desktop";
 import type { DirEntry, FsNode } from "@/types";
 import { fileKind } from "@/lib/fileKind";
 import { cn } from "@/lib/utils";
@@ -159,6 +160,7 @@ export function FilesSidebar({
   onOpenShell?: (path: string) => void; // open a shell in a folder (hover action on dir rows); not on a peer
 }) {
   const api = useApi();
+  const desktop = useDesktop();
   const keys = storeKeys(useNodeId());
   const confirm = useConfirm();
   const [drives, setDrives] = useState<DirEntry[]>([]);
@@ -807,6 +809,7 @@ export function FilesSidebar({
     cancelRename: () => setRenaming(null),
     remove: doDelete,
     mark: mark.toggle,
+    reveal: (path) => void desktop.run("reveal", path),
   };
   const rowHandlers = useMemo<RowHandlers>(
     () => ({
@@ -819,6 +822,7 @@ export function FilesSidebar({
       cancelRename: () => handlers.current.cancelRename(),
       remove: (p, d) => handlers.current.remove(p, d),
       mark: (p, d, r) => handlers.current.mark(p, d, r),
+      reveal: (p) => handlers.current.reveal(p),
     }),
     []
   );
@@ -926,6 +930,9 @@ export function FilesSidebar({
           {error}
         </div>
       )}
+      {desktop.error && (
+        <div className="border-b bg-destructive/10 px-2 py-1 text-xs text-destructive">{desktop.error}</div>
+      )}
 
       {/* What is marked and what can be done with it. Shown from the moment select mode starts, so
           the mode always says out loud that it is on -- an empty tree of boxes with no explanation
@@ -994,6 +1001,7 @@ export function FilesSidebar({
               renaming={renaming === r.path}
               dropTarget={r.isDir && treeDrag.over === r.path}
               canShell={!!onOpenShell}
+              revealLabel={desktop.labels?.reveal ?? null}
               on={rowHandlers}
             />
           )
@@ -1019,6 +1027,7 @@ type RowHandlers = {
   cancelRename: () => void;
   remove: (path: string, isDir: boolean) => void;
   mark: (path: string, isDir: boolean, range?: boolean) => void;
+  reveal: (path: string) => void; // shown in Explorer / Finder, on this machine's desktop
 };
 
 const HOVER_ACTION =
@@ -1045,6 +1054,7 @@ const TreeRow = memo(function TreeRow({
   renaming,
   dropTarget,
   canShell,
+  revealLabel,
   on,
 }: {
   path: string;
@@ -1063,6 +1073,7 @@ const TreeRow = memo(function TreeRow({
   renaming: boolean;
   dropTarget: boolean; // the folder a drag would drop into (see useTreeDrag)
   canShell: boolean; // a folder's shell can be opened from here (not on a peer)
+  revealLabel: string | null; // what showing it in the desktop's file manager is called; null where not offered
   on: RowHandlers;
 }) {
   // A drive is the one thing here that cannot be deleted, so it is not a thing that can be marked.
@@ -1126,6 +1137,18 @@ const TreeRow = memo(function TreeRow({
       {isBusy && <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" />}
       {/* Copy the absolute path — available on drives, folders and files alike. */}
       {actions && <CopyPathButton path={path} iconClassName="size-3" className={HOVER_ACTION} />}
+      {actions && revealLabel && (
+        <button
+          className={HOVER_ACTION}
+          title={revealLabel}
+          onClick={(e) => {
+            e.stopPropagation();
+            on.reveal(path);
+          }}
+        >
+          <FolderOpen className="size-3.5" />
+        </button>
+      )}
       {/* Start a Claude session in this folder — hover action on any directory row. */}
       {actions && isDir && (
         <button

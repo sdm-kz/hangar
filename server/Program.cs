@@ -487,6 +487,28 @@ internal static class Program
             response.Headers.ContentSecurityPolicy = "sandbox";
     }
 
+    private static IResult DesktopAction(FsPathRequest body, HttpContext ctx, bool open)
+    {
+        if (!DesktopShell.Available(ctx))
+            return Results.Json(new { error = "Only a browser on this machine can open files on its desktop." },
+                statusCode: StatusCodes.Status403Forbidden);
+        // Absolute only: a relative one would be read against the server's own current folder. And on Windows
+        // no colon past the drive's: "a.txt:x.exe" or "a.exe::$DATA" name a file's stream, and slip past a
+        // check by extension.
+        if (string.IsNullOrWhiteSpace(body.Path) || IsDevicePath(body.Path) || !Path.IsPathFullyQualified(body.Path)
+            || (OperatingSystem.IsWindows() && body.Path.IndexOf(':', 2) >= 0))
+            return Results.BadRequest(new { error = "not a file path" });
+        string full;
+        try { full = Path.GetFullPath(body.Path); }
+        catch (Exception) { return Results.BadRequest(new { error = "not a file path" }); }
+        if (!File.Exists(full) && !Directory.Exists(full)) return Results.NotFound(new { error = "no such file" });
+        // Folders too: a macOS .app is one, and `open` launches it.
+        if (open && DesktopShell.IsProgram(full))
+            return Results.BadRequest(new { error = "That is a program: Hangar won't run it. Show it in its folder instead." });
+        var failed = open ? DesktopShell.Open(full) : DesktopShell.Reveal(full);
+        return failed is null ? Results.Ok() : Results.BadRequest(new { error = failed });
+    }
+
     /// <summary>
     /// A path into the Win32 device namespace (<c>\\?\…</c>, <c>\\.\…</c>, or the same with forward
     /// slashes): raw volumes, pipes and devices rather than files, which nothing in the Files panel has a
@@ -1928,6 +1950,13 @@ internal static class Program
 
         app.MapPost("/api/fs/delete", (FsPathRequest body) =>
             ServerFileBrowser.Delete(body.Path) ? Results.Ok() : Results.BadRequest(new { error = "could not delete" }));
+
+        // ---- This machine's desktop: show a file in Explorer / Finder, or open it in its own app. Only for
+        //      a browser on this machine — the window opens here, so it is no use to anyone else (see
+        //      DesktopShell). The page asks first, and offers the buttons only where they would work. --------
+        app.MapGet("/api/desktop", (HttpContext ctx) => Results.Ok(DesktopShell.Describe(ctx)));
+        app.MapPost("/api/desktop/reveal", (FsPathRequest body, HttpContext ctx) => DesktopAction(body, ctx, open: false));
+        app.MapPost("/api/desktop/open", (FsPathRequest body, HttpContext ctx) => DesktopAction(body, ctx, open: true));
 
         // ---- Web pages linked to a session. The links themselves ride the session's UI bag, like its
         //      open file tabs do; only this needs the server, because the one thing that decides

@@ -25,12 +25,15 @@ import {
 import { CopyPathButton } from "./CopyPathButton";
 import { previewUrl } from "@/lib/urlState";
 import { writeToClipboard } from "@/lib/clipboard";
+import { useDesktop } from "@/lib/desktop";
 import {
+  AppWindow,
   ArrowLeft,
   Check,
   Copy,
   Download,
   ExternalLink,
+  FolderOpen,
   FolderTree,
   Loader2,
   Maximize2,
@@ -81,6 +84,11 @@ export interface FileSource {
   previewTicket?: (path: string) => Promise<{ ticket: string; name: string }>;
   /** Whether the standalone preview tab (which reads the server's disk) can show this file. */
   newTab: boolean;
+  /**
+   * Whether the file is on the disk of the node this page came from, where a browser at that machine can
+   * have it shown in Explorer / Finder or opened in its app (see lib/desktop).
+   */
+  desktop: boolean;
 }
 
 /** A node's own disk, through its file API. */
@@ -93,6 +101,7 @@ export function serverFileSource(api: Api): FileSource {
     // The standalone preview tab reads the disk of the node the page was loaded from; a peer's file
     // isn't there to show.
     newTab: !api.base,
+    desktop: !api.base,
   };
 }
 
@@ -103,6 +112,7 @@ export function remoteFileSource(api: Api, tab: string): FileSource {
     text: (p) => api.remoteFileText(tab, p),
     write: (p, c) => api.remoteWrite(tab, p, c),
     newTab: false,
+    desktop: false,
   };
 }
 
@@ -150,6 +160,7 @@ export function ServerFileViewer({
   const api = useApi();
   const ownDisk = useMemo(() => serverFileSource(api), [api]);
   const source = given ?? ownDisk;
+  const desktop = useDesktop(source.desktop);
   const name = baseName(path);
   const kind = fileKind(name);
   const ext = fileExt(name);
@@ -465,6 +476,30 @@ export function ServerFileViewer({
       ),
       menu: [{ id: "reveal", label: "Show in Files", icon: <FolderTree className="size-4" />, onClick: onReveal }],
     });
+  // This machine's desktop, for a browser sitting at it (see lib/desktop).
+  if (desktop.labels) {
+    const { reveal, open } = desktop.labels;
+    const doReveal = () => void desktop.run("reveal", path);
+    const doOpen = () => void desktop.run("open", path);
+    viewerTools.push({
+      id: "desktop-reveal",
+      inline: (
+        <Button variant="ghost" size="icon" onClick={doReveal} title={reveal}>
+          <FolderOpen className="size-4" />
+        </Button>
+      ),
+      menu: [{ id: "desktop-reveal", label: reveal, icon: <FolderOpen className="size-4" />, onClick: doReveal }],
+    });
+    viewerTools.push({
+      id: "desktop-open",
+      inline: (
+        <Button variant="ghost" size="icon" onClick={doOpen} title={open}>
+          <AppWindow className="size-4" />
+        </Button>
+      ),
+      menu: [{ id: "desktop-open", label: open, icon: <AppWindow className="size-4" />, onClick: doOpen }],
+    });
+  }
   // Embedded in the app: take the whole window, sidebar and all. Pointless in a standalone preview
   // tab, which is already the whole window -- hence the same gate as the new-tab link below. Leaving
   // is by this button or Esc; Close stays what it is, so the two are never the same X.
@@ -586,6 +621,11 @@ export function ServerFileViewer({
                 <span className="ml-1 hidden sm:inline">Save</span>
               </Button>
             </>
+          )}
+          {desktop.error && (
+            <span className="max-w-64 shrink truncate text-xs text-destructive" title={desktop.error}>
+              {desktop.error}
+            </span>
           )}
           <OverflowToolbar
             items={viewerTools}
