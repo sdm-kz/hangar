@@ -39,8 +39,9 @@ export function CommandCode({ text, ...props }: ComponentProps<"code"> & { text:
     <span tabIndex={0} className="group/cmd relative inline-block rounded outline-none focus-visible:ring-1 focus-visible:ring-ring">
       <code {...props} />
       {/* Above the span, with the gap under it part of the hover: the pointer crosses to the buttons
-          without leaving it. */}
-      <span className="not-prose absolute bottom-full left-0 z-10 hidden pb-1 group-focus-within/cmd:flex group-hover/cmd:flex">
+          without leaving it. The span's top is the paragraph's half-leading above the code's tint, so
+          the negative margin pulls the buttons down by that much, onto the code itself. */}
+      <span className="not-prose absolute bottom-full left-0 z-10 mb-[calc((1em_-_1lh)/2)] hidden pb-0.5 group-focus-within/cmd:flex group-hover/cmd:flex">
         <span className="flex items-stretch overflow-hidden whitespace-nowrap rounded-md border bg-background font-sans text-xs shadow-sm">
           {api.run && <RunButton command={command} run={api.run} blocked={api.blocked} />}
           <CopyButton text={command} title={`Copy ${command}`} iconClassName="size-3" className={`${BUTTON} border-l first:border-l-0`} />
