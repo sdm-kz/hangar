@@ -531,6 +531,18 @@ screenshot is this session as a chat):
   — not installed, not signed in, no such repo — is what the picker says back. Whether a folder is a
   GitHub repo at all is read from its git remote, so a session in a folder that isn't one starts with
   an empty strip, and nothing on the network was asked to find that out.
+
+  **GitLab merge requests** open the same way, in the same review tab. A folder whose remote is on a
+  GitLab — gitlab.com, or a self-hosted one whose host name has `gitlab` in it — gets the PRs button
+  like a GitHub one, and a GitLab project is linked by its host and full path
+  (`gitlab.com/group/sub/project`) or by pasting any of its URLs — on a host named that way
+  too, since the name decides which server glab is sent to. They are read through the **`glab`
+  CLI** on the server machine, the way GitHub is read through gh: `glab auth login` there (with
+  `--hostname` for a self-hosted instance) is the whole of the setup. Everything else — Viewed marks,
+  commits, *File* view, comments, the review file — works as it does for a pull request, with two
+  differences GitLab brings: a list row has no line counts (GitLab's list does not carry them; the
+  review does), and a Viewed mark is pinned to the file's diff rather than its blob, since GitLab's diff
+  carries no blob sha — a push that changes a file's diff still resets just that file.
 - **What each session is doing** — every row carries a mark, read off Claude's own hook callbacks
   rather than scraped off the terminal: a green pulse while it works, a cooler one while it compacts,
   an **amber ring** when it is blocked on you, a **red cross** when the last turn died on an API

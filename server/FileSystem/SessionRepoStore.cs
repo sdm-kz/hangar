@@ -43,11 +43,34 @@ public sealed class SessionRepoStore
     {
         var text = repo?.Trim();
         if (string.IsNullOrEmpty(text)) return null;
-        // A pasted URL is what people have in the clipboard, so take the owner/name out of one.
-        if (text.Contains("://") || text.StartsWith("git@", StringComparison.Ordinal))
-            text = GitHubService.ParseRemote(text) ?? "";
+        // A pasted URL is what people have in the clipboard, so take the repo out of one. A path led
+        // by a host and typed without its scheme — "gitlab.com/group/project", "github.com/owner/name"
+        // — is read as that URL, so every spelling of one repo comes out as the same key.
+        // An "@" is never part of a key, so any text with one is a URL or scp-like remote to parse.
+        if (text.Contains("://") || text.Contains('@'))
+            return GitHubService.ParseRemote(text);
+        var slash = text.IndexOf('/');
+        if (slash > 0 && text[..slash].Contains('.'))
+            return GitHubService.ParseRemote("https://" + text);
+        return Validate(text);
+    }
+
+    /// <summary>
+    /// <see cref="Clean"/>'s rule for a name already in key form: "owner/name" for GitHub, or
+    /// "host/group/…/project" for GitLab, whose host must be a GitLab's by name (see
+    /// GitLabService.IsGitLabHost) — the key picks the host glab sends the request to, so it is not
+    /// left to any dotted word. ParseRemote ends here too, which is what makes its answer a key.
+    /// </summary>
+    internal static string? Validate(string text)
+    {
         var parts = text.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2) return null;
+        // Two parts are a GitHub owner/name. Three or more, led by a GitLab host, are a GitLab project:
+        // its host, then a path of groups as deep as GitLab nests them (twenty subgroups).
+        var host = parts.Length > 0 && parts[0].Contains('.') && GitLabService.IsGitLabHost(parts[0]);
+        var gitLab = parts.Length is >= 3 and <= 23 && host;
+        if ((parts.Length != 2 || host) && !gitLab) return null;
+        // GitLab allows longer names than GitHub's hundred.
+        var max = gitLab ? 255 : 100;
         // ASCII, because that is what a GitHub owner or repository name is — and because the client
         // checks the same rule (cleanRepoName in lib/sessionRepos.ts) to refuse a slip without a
         // round trip. char.IsLetterOrDigit would be the wider of the two, letting "Ωwner/repo" be
@@ -57,8 +80,10 @@ public sealed class SessionRepoStore
         // Not just the leading dash — a part of nothing but dots as well. The name is interpolated
         // into a REST path (see ShasAsync and FileAsync), so ".." would be a path segment rather
         // than a repository; no real owner or repository is called "." or ".." either way.
-        if (parts.Any(s => s.Length is 0 or > 100 || s[0] == '-' ||
+        if (parts.Any(s => s.Length == 0 || s.Length > max || s[0] == '-' ||
                            !s.Any(c => char.IsAsciiLetterOrDigit(c)) || !s.All(Ok))) return null;
+        // A host name is case-blind, so it is stored one way; the path keeps the case it was given.
+        if (gitLab) return string.Join('/', parts.Skip(1).Prepend(parts[0].ToLowerInvariant()));
         return $"{parts[0]}/{parts[1]}";
     }
 

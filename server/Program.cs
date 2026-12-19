@@ -1031,13 +1031,13 @@ internal static class Program
             if (!string.IsNullOrWhiteSpace(body.Url))
             {
                 if (GitHubService.ParsePullUrl(body.Url) is not { } fromUrl)
-                    return Results.BadRequest(new { error = "not a GitHub pull request URL" });
+                    return Results.BadRequest(new { error = "not a GitHub pull request or GitLab merge request URL" });
                 (repo, number) = fromUrl;
             }
             else if (!string.IsNullOrWhiteSpace(body.Repo))
             {
                 repo = SessionRepoStore.Clean(body.Repo);
-                if (repo is null) return Results.BadRequest(new { error = "repo must be \"owner/name\"" });
+                if (repo is null) return Results.BadRequest(new { error = "repo must be \"owner/name\" (GitHub) or \"host/group/project\" (GitLab)" });
             }
             if (number <= 0) return Results.BadRequest(new { error = "no pull request number given" });
 
@@ -1047,7 +1047,7 @@ internal static class Program
             if (repo is not null && own.IsGitHub && string.Equals(repo, own.NameWithOwner, StringComparison.OrdinalIgnoreCase))
                 repo = null;
             if (repo is null && !own.IsGitHub)
-                return Results.BadRequest(new { error = "the session's folder is not a GitHub repository — name the repo" });
+                return Results.BadRequest(new { error = "the session's folder is not a GitHub or GitLab repository — name the repo" });
 
             var found = await GitHubService.TitleAsync(info.WorkingDirectory, number, repo, ct);
             if (found.Error is not null) return Results.BadRequest(new { error = found.Error });

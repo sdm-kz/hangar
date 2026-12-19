@@ -18,6 +18,7 @@ import type {
   PullFolds,
 } from "@/types";
 import { age } from "@/lib/age";
+import { forgeName } from "@/lib/sessionRepos";
 import { useDismissable } from "@/lib/useDismissable";
 import { loadSessionUi, saveSessionUi, subscribeSessionUi } from "@/lib/sessionUi";
 import { reviewKey } from "@/lib/sessionPulls";
@@ -888,6 +889,9 @@ export function PullRequestView({
   }, [commitSha, number, repo]);
 
   const pull = detail?.pull;
+  // Which forge this review is on: by the repo when one is named, by its web address when it is the
+  // folder's own. GitHub until the review has loaded and said otherwise.
+  const forge = forgeName(repo, pull?.url);
   const { Icon: StateIcon, className: stateClass } = (() => {
     if (!pull) return { Icon: GitPullRequest, className: "text-muted-foreground" };
     if (pull.state === "MERGED") return { Icon: GitMerge, className: "text-violet-500" };
@@ -985,7 +989,7 @@ export function PullRequestView({
                 href={pull.url}
                 target="_blank"
                 rel="noreferrer"
-                title="Open this pull request on GitHub"
+                title={`Open this ${forge === "GitLab" ? "merge" : "pull"} request on ${forge}`}
                 className="flex w-fit max-w-full min-w-0 items-baseline gap-1.5 underline-offset-2 hover:underline"
               >
                 {heading}
@@ -1122,7 +1126,7 @@ export function PullRequestView({
         <button
           type="button"
           onClick={() => void load()}
-          title="Reload from GitHub"
+          title={`Reload from ${forge}`}
           className="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <RefreshCw className={cn("size-4", loading && "animate-spin")} />
@@ -1132,7 +1136,7 @@ export function PullRequestView({
             href={pull.url}
             target="_blank"
             rel="noreferrer"
-            title="Open this pull request on GitHub"
+            title={`Open this ${forge === "GitLab" ? "merge" : "pull"} request on ${forge}`}
             className="mt-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <SquareArrowOutUpRight className="size-4" />
@@ -1215,7 +1219,9 @@ export function PullRequestView({
               <div className="min-w-0">
                 <div className="break-words">{error}</div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  Pull requests are read through the GitHub CLI on the server machine.
+                  {forge === "GitLab"
+                    ? "Merge requests are read through the GitLab CLI (glab) on the server machine."
+                    : "Pull requests are read through the GitHub CLI on the server machine."}
                 </div>
               </div>
             </div>
@@ -1252,7 +1258,7 @@ export function PullRequestView({
             ) : null
           ) : loading && !detail ? (
             <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Asking GitHub…
+              <Loader2 className="size-4 animate-spin" /> Asking {forge}…
             </div>
           ) : null}
 

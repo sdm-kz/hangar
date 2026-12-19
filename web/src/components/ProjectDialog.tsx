@@ -194,7 +194,7 @@ export function ProjectDialog({
     if (!project) return;
     const clean = cleanRepoName(newRepo);
     if (!clean) {
-      setRepoError("Give it as owner/name, or paste the repository's GitHub URL.");
+      setRepoError("Give it as owner/name (GitHub) or host/group/project (GitLab), or paste the repository's URL.");
       return;
     }
     setRepoError(null);
@@ -569,7 +569,7 @@ export function ProjectDialog({
                           void addRepo();
                         }
                       }}
-                      placeholder="owner/name, or a link to the repository on GitHub"
+                      placeholder="owner/name, gitlab.com/group/project, or a link to the repository"
                       className="min-w-0 flex-1"
                     />
                     <Button

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GitHubPull, SessionPull, SessionRepo } from "@/types";
 import { age } from "@/lib/age";
 import { pullKey, pullTabLabel } from "@/lib/sessionPulls";
-import { useSessionRepos } from "@/lib/sessionRepos";
+import { forgeName, repoShortName, useSessionRepos } from "@/lib/sessionRepos";
 import { useDismissable } from "@/lib/useDismissable";
 import { cn } from "@/lib/utils";
 import {
@@ -241,7 +241,7 @@ export function PullPicker({
     <button
         type="button"
         onClick={() => setMenuOpen((o) => !o)}
-        title="Pull requests on GitHub"
+        title="Pull requests and merge requests"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         className={cn(
@@ -343,7 +343,7 @@ export function PullPicker({
                     setLinking(false);
                   }
                 }}
-                placeholder="owner/name, or a link to the repository on GitHub"
+                placeholder="owner/name, gitlab.com/group/project, or a link to the repository"
                 className="h-7 min-w-0 flex-1 rounded border bg-background px-2 text-xs outline-none focus:border-primary"
               />
               <button
@@ -400,7 +400,7 @@ export function PullPicker({
                 repos.reload();
                 void load(state, repo, true);
               }}
-              title="Reload from GitHub"
+              title={`Reload from ${forgeName(repo)}`}
               className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
@@ -421,25 +421,35 @@ export function PullPicker({
                   "This session's repositories could not be read."
                 ) : (
                   <>
-                    This session has no GitHub repository.
+                    This session has no GitHub or GitLab repository.
                     <div className="mt-1 text-xs">
-                      Its folder has no GitHub remote. Link a repository with the + above to review
-                      its pull requests from here — a session can reach any repository, checked out
-                      or not.
+                      Its folder has no GitHub or GitLab remote. Link a repository with the + above
+                      to review its pull requests from here — a session can reach any repository,
+                      checked out or not.
                     </div>
                   </>
                 )}
               </div>
             ) : listing === undefined ? (
               <div className="flex items-center gap-2 px-2 py-3 text-sm text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" /> Asking GitHub…
+                <Loader2 className="size-3.5 animate-spin" /> Asking {forgeName(repo)}…
               </div>
             ) : listing.error ? (
               <div className="px-2 py-3 text-sm text-muted-foreground">
                 {listing.error}
                 <div className="mt-1 text-xs">
-                  Pull requests are read through the GitHub CLI — <code>gh auth login</code> on the
-                  server machine is what signs it in.
+                  {forgeName(repo) === "GitLab" ? (
+                    <>
+                      Merge requests are read through the GitLab CLI —{" "}
+                      <code>glab auth login --hostname {repo?.split("/")[0]}</code> on the server
+                      machine is what signs it in.
+                    </>
+                  ) : (
+                    <>
+                      Pull requests are read through the GitHub CLI — <code>gh auth login</code> on
+                      the server machine is what signs it in.
+                    </>
+                  )}
                 </div>
               </div>
             ) : shown.length === 0 ? (
@@ -474,10 +484,13 @@ export function PullPicker({
                         {updated && <span className="shrink-0">{updated}</span>}
                       </span>
                     </span>
-                    <span className="mt-0.5 shrink-0 font-mono text-xs">
-                      <span className="text-emerald-600 dark:text-emerald-400">+{p.additions}</span>{" "}
-                      <span className="text-red-600 dark:text-red-400">−{p.deletions}</span>
-                    </span>
+                    {/* GitLab's list carries no line counts — its rows say nothing rather than "+0 −0". */}
+                    {(p.additions > 0 || p.deletions > 0 || p.changedFiles > 0) && (
+                      <span className="mt-0.5 shrink-0 font-mono text-xs">
+                        <span className="text-emerald-600 dark:text-emerald-400">+{p.additions}</span>{" "}
+                        <span className="text-red-600 dark:text-red-400">−{p.deletions}</span>
+                      </span>
+                    )}
                   </button>
                 );
               })
@@ -543,7 +556,7 @@ export function PullTabs({
                 looking like one. The session's own repo goes unsaid — it is everything else here. */}
             {p.repo && (
               <span className="max-w-[7rem] truncate text-xs text-muted-foreground">
-                {p.repo.split("/")[1] ?? p.repo}
+                {repoShortName(p.repo)}
               </span>
             )}
             <span className="shrink-0 text-xs text-muted-foreground">#{p.number}</span>

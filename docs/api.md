@@ -245,8 +245,10 @@ state. Fifty tabs is the ceiling for one session; past it the oldest give way.
 
 ### Open a pull request: `POST /api/self/open-pr`
 
-Opens a GitHub pull request as a tab in the calling session's tab bar — the tab the PR picker would
-have made. Name it by `repo` and `number`, or by its `url` (the one `gh pr create` prints):
+Opens a GitHub pull request or a GitLab merge request as a tab in the calling session's tab bar —
+the tab the PR picker would have made. Name it by `repo` and `number`, or by its `url` (the one
+`gh pr create` or `glab mr create` prints). A GitHub repo is `owner/name`; a GitLab one is its host and
+full project path, `gitlab.com/group/sub/project`:
 
 ```bash
 curl -s -X POST "$HANGAR_URL/api/self/open-pr" \
@@ -257,14 +259,14 @@ curl -s -X POST "$HANGAR_URL/api/self/open-pr" \
 # {"id":"664d6618…","repo":"cli/cli","number":42,"title":"…","key":"cli/cli#42"}
 ```
 
-Leave `repo` out for the session folder's own repo (its `origin` remote). Any repo `gh` can read
-works — it doesn't have to be one of the repos linked to the session. GitHub is asked for the
-title before the tab is made, so a wrong number or repo comes back as an error instead of a tab
-that can only show one.
+Leave `repo` out for the session folder's own repo (its `origin` remote). Any repo `gh` (or `glab`)
+can read works — it doesn't have to be one of the repos linked to the session. The forge is asked
+for the title before the tab is made, so a wrong number or repo comes back as an error instead of a
+tab that can only show one.
 
 Responses are `200` with what opened, `400` with an `error` when the PR can't be named or read (no
-number, a malformed repo or URL, a folder that isn't a GitHub repo and no `repo` given, or `gh`'s
-own answer — no such PR, not signed in, offline), and `404` when the id names no live session.
+number, a malformed repo or URL, a folder that isn't a GitHub or GitLab repo and no `repo` given,
+or `gh`'s / `glab`'s own answer — no such PR, not signed in, offline), and `404` when the id names no live session.
 
 The tab goes into the shared UI bag like the picker's, so it reaches every device, and a PR that
 is already open is the same tab, not a second one, with its title refreshed. A *new* tab arrives

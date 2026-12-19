@@ -90,13 +90,71 @@ function refresh(sessionId: string, force: boolean) {
  * repo it just linked without having to guess it out of the list that comes back.
  */
 export function cleanRepoName(text: string): string | null {
-  let name = text.trim();
-  const url = name.match(/github\.com[/:]+([^/]+)\/([^/#?]+)/i);
-  if (url) name = `${url[1]}/${url[2].replace(/\.git$/i, "")}`;
+  const name = text.trim();
+  // Where the text names a host — a URL, the scp-like git@host:path, or a path led by a host typed
+  // without its scheme — the repo comes out of that host's path, as the server's ParseRemote reads it.
+  // A port is only a port after a scheme: in git@host:1234/project the 1234 is a group.
+  let host: string | null = null;
+  let path = "";
+  let m: RegExpMatchArray | null;
+  if ((m = name.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:?#]+)(?::\d+)?([^?#]*)/i))) {
+    [, host, path] = m;
+  } else if ((m = name.match(/^[^@/]+@([^:/]+):(.+)$/))) {
+    [, host, path] = m;
+  } else {
+    const first = name.split("/")[0];
+    if (name.includes("/") && first.includes(".")) [host, path] = [first, name.slice(first.length)];
+  }
+  if (host !== null) {
+    host = host.toLowerCase();
+    path = path.replace(/^\/+|\/+$/g, "");
+    if (host.includes("gitlab")) {
+      // The whole path, since GitLab nests groups. A page of the project (a merge request, a file)
+      // has the project before "/-/".
+      return validRepoName(`${host}/${path.split("/-/")[0].replace(/\.git$/i, "")}`);
+    }
+    if (host === "github.com" || host.startsWith("github.")) {
+      const p = path.split("/").filter(Boolean);
+      if (p.length < 2) return null;
+      // The first two parts: a page of the repo (".../pull/42") has more after them.
+      return validRepoName(`${p[0]}/${p[1].replace(/\.git$/i, "")}`);
+    }
+    return null;
+  }
+  return validRepoName(name);
+}
+
+/** The server's SessionRepoStore.Validate: "owner/name", or "host/group/…/project" on a GitLab host. */
+function validRepoName(name: string): string | null {
   const parts = name.split("/").filter(Boolean);
-  if (parts.length !== 2) return null;
-  if (parts.some((s) => s.length > 100 || !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(s))) return null;
+  const host = parts.length > 0 && parts[0].includes(".") && /gitlab/i.test(parts[0]);
+  const gitlab = parts.length >= 3 && parts.length <= 23 && host;
+  if ((parts.length !== 2 || host) && !gitlab) return null;
+  const max = gitlab ? 255 : 100;
+  if (parts.some((s) => s.length > max || !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(s) || !/[A-Za-z0-9]/.test(s)))
+    return null;
+  if (gitlab) parts[0] = parts[0].toLowerCase();
   return parts.join("/");
+}
+
+/**
+ * Whether a repo name is a GitLab project ("host/group/…/project") rather than a GitHub
+ * "owner/name" — the same rule the server's GitLabService.IsKey uses.
+ */
+export function isGitLabRepo(repo: string | null | undefined): boolean {
+  const parts = (repo ?? "").split("/");
+  return parts.length >= 3 && parts[0].includes(".") && /gitlab/i.test(parts[0]);
+}
+
+/** The forge a repo (or a review's web address, when the repo is the folder's own) is on, by name. */
+export function forgeName(repo?: string | null, url?: string | null): "GitHub" | "GitLab" {
+  if (repo) return isGitLabRepo(repo) ? "GitLab" : "GitHub";
+  return url && /^https?:\/\/[^/]*gitlab/i.test(url) ? "GitLab" : "GitHub";
+}
+
+/** A repo's own name without its owner or groups — what a tab has room for. */
+export function repoShortName(repo: string): string {
+  return repo.split("/").filter(Boolean).pop() ?? repo;
 }
 
 export interface SessionRepos extends Entry {
@@ -135,7 +193,7 @@ export function useSessionRepos(sessionId: string): SessionRepos {
     async (repo: string) => {
       const clean = cleanRepoName(repo);
       if (!clean) {
-        return { error: "That is not a repository — give it as owner/name, or paste its GitHub URL." };
+        return { error: "That is not a repository — give it as owner/name (GitHub) or host/group/project (GitLab), or paste its URL." };
       }
       try {
         put(key, { repos: await api.githubLinkRepo(sessionId, clean), loading: false, error: null });

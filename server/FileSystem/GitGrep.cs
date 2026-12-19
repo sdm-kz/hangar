@@ -97,7 +97,7 @@ public static class GitGrep
     /// </summary>
     private static async Task<string?> FetchPullAsync(string repo, int number, string? nameWithOwner, CancellationToken ct)
     {
-        if (nameWithOwner is null) return "This folder's remote is not on GitHub.";
+        if (nameWithOwner is null) return "This folder's remote is not on GitHub or GitLab.";
         var key = $"{repo}|{nameWithOwner}|{number}";
         if (FetchFailed.TryGetValue(key, out var failedAt) && DateTime.UtcNow - failedAt < FetchRetryAfter)
             return "Could not fetch this pull request into the local clone.";
@@ -117,7 +117,9 @@ public static class GitGrep
 
         // A request the reader walked away from throws out of here, so it is not remembered as a failure.
         var (exit, _, err) = await RunAsync(repo, FetchTimeout, ct,
-            "fetch", "--no-tags", "--quiet", remote, $"refs/pull/{number}/head");
+            "fetch", "--no-tags", "--quiet", remote,
+            // GitLab keeps a merge request's head under a name of its own.
+            GitLabService.IsKey(nameWithOwner) ? $"refs/merge-requests/{number}/head" : $"refs/pull/{number}/head");
         if (exit == 0)
         {
             FetchFailed.TryRemove(key, out _);

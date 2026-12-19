@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 
 namespace Hangar.Server.FileSystem;
 
-/// <summary>Whether a folder's repo lives on GitHub, and which repo it is ("owner/name").</summary>
+/// <summary>
+/// Whether a folder's repo is one whose reviews can be read, and which repo it is: "owner/name" on
+/// GitHub, "host/group/project" on GitLab (see GitLabService). <see cref="IsGitHub"/> predates GitLab
+/// and now means "on a forge this app reads" — GitHub or GitLab.
+/// </summary>
 public sealed record GitHubRepo(bool IsGitHub, string? NameWithOwner);
 
 /// <summary>A pull request as the list shows it — everything a row needs and nothing more.</summary>
@@ -119,9 +123,10 @@ public static class GitHubService
     }
 
     /// <summary>
-    /// "owner/name" out of a remote URL on GitHub, or null for anything else. Covers the three shapes
-    /// a clone actually arrives in — https, ssh, and the scp-like <c>git@host:owner/name</c> — and
-    /// accepts GitHub Enterprise hosts, which are "github.<em>something</em>" by convention.
+    /// "owner/name" out of a remote URL on GitHub, "host/group/project" out of one on GitLab, or null
+    /// for anything else. Covers the three shapes a clone actually arrives in — https, ssh, and the
+    /// scp-like <c>git@host:owner/name</c> — and accepts GitHub Enterprise hosts, which are
+    /// "github.<em>something</em>" by convention, and self-hosted GitLabs, "gitlab.<em>something</em>".
     /// </summary>
     internal static string? ParseRemote(string url)
     {
@@ -142,14 +147,28 @@ public static class GitHubService
             path = uri.AbsolutePath;
         }
 
+        if (GitLabService.IsGitLabHost(host))
+        {
+            // The whole path, since GitLab nests groups, and the host, since it is so often not
+            // gitlab.com. Cleaned the way a typed one is, so the two spellings meet as one repo.
+            var full = path.Trim('/');
+            // A pasted page of the project — a merge request, a file — has the project before "/-/".
+            var page = full.IndexOf("/-/", StringComparison.Ordinal);
+            if (page >= 0) full = full[..page];
+            if (full.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) full = full[..^4];
+            return SessionRepoStore.Validate($"{host.ToLowerInvariant()}/{full}");
+        }
+
         if (!host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             && !host.StartsWith("github.", StringComparison.OrdinalIgnoreCase)) return null;
 
+        // The first two parts: a page of the repo pasted from the browser (".../pull/42",
+        // ".../tree/main") has more after them, and its last two would be "pull/42".
         var parts = path.Trim('/').Split('/');
         if (parts.Length < 2) return null;
-        var name = parts[^1];
+        var name = parts[1];
         if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        return name.Length == 0 ? null : $"{parts[^2]}/{name}";
+        return name.Length == 0 ? null : SessionRepoStore.Validate($"{parts[0]}/{name}");
     }
 
     /// <summary>
@@ -175,6 +194,8 @@ public static class GitHubService
     {
         var repo = Target(workingDir, named);
         if (!repo.IsGitHub) return new GitHubPullList(false, null, Array.Empty<GitHubPull>(), null);
+        if (GitLabService.IsKey(repo.NameWithOwner))
+            return await GitLabService.PullsAsync(workingDir, repo.NameWithOwner!, NormalizeState(state), ct);
 
         var (ok, stdout, error) = await GhRepoAsync(workingDir, repo.NameWithOwner!, ct,
             "pr", "list", "--state", NormalizeState(state), "--limit", MaxPulls.ToString(),
@@ -204,6 +225,8 @@ public static class GitHubService
             return new GitHubPullDetail(
                 null, "", Array.Empty<GitHubPullFile>(), "This folder is not a GitHub repository.",
                 Array.Empty<string>());
+        if (GitLabService.IsKey(repo.NameWithOwner))
+            return await GitLabService.PullAsync(workingDir, repo.NameWithOwner!, number, viewed, ct);
 
         var meta = GhRepoAsync(workingDir, repo.NameWithOwner!, ct,
             "pr", "view", number.ToString(),
@@ -278,6 +301,8 @@ public static class GitHubService
         var repo = Target(workingDir, named);
         if (!repo.IsGitHub)
             return new GitHubPullRefs("", "", "This folder is not a GitHub repository.");
+        if (GitLabService.IsKey(repo.NameWithOwner))
+            return await GitLabService.RefsAsync(workingDir, repo.NameWithOwner!, number, ct);
 
         var (ok, stdout, error) = await GhRepoAsync(workingDir, repo.NameWithOwner!, ct,
             "pr", "view", number.ToString(), "--json", "headRefOid,baseRefOid");
@@ -302,6 +327,8 @@ public static class GitHubService
     {
         var repo = Target(workingDir, named);
         if (!repo.IsGitHub) return new GitHubPullTitle("", "This folder is not a GitHub repository.");
+        if (GitLabService.IsKey(repo.NameWithOwner))
+            return await GitLabService.TitleAsync(workingDir, repo.NameWithOwner!, number, ct);
 
         var (ok, stdout, error) = await GhRepoAsync(workingDir, repo.NameWithOwner!, ct,
             "pr", "view", number.ToString(), "--json", "title");
@@ -321,17 +348,19 @@ public static class GitHubService
     /// The repo and number a pull request's web address names —
     /// <c>https://github.com/owner/name/pull/42</c>, with or without anything after the number — or
     /// null for anything else. A PR is usually in hand as the URL <c>gh pr create</c> printed, and
-    /// <see cref="ParseRemote"/> would read that one as the repo "pull/42".
+    /// <see cref="ParseRemote"/> would read that one as the repo "pull/42". A GitLab merge request's
+    /// address (<c>…/group/project/-/merge_requests/42</c>) is read too.
     /// </summary>
     internal static (string Repo, int Number)? ParsePullUrl(string? url)
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return null;
+        if (GitLabService.IsGitLabHost(uri.Host)) return GitLabService.ParseMergeRequestUrl(uri);
         if (!uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             && !uri.Host.StartsWith("github.", StringComparison.OrdinalIgnoreCase)) return null;
         var parts = uri.AbsolutePath.Trim('/').Split('/');
         if (parts.Length < 4 || !parts[2].Equals("pull", StringComparison.OrdinalIgnoreCase)) return null;
         if (!int.TryParse(parts[3], out var number) || number <= 0) return null;
-        return SessionRepoStore.Clean($"{parts[0]}/{parts[1]}") is { } repo ? (repo, number) : null;
+        return SessionRepoStore.Validate($"{parts[0]}/{parts[1]}") is { } repo ? (repo, number) : null;
     }
 
     /// <summary>
@@ -346,6 +375,8 @@ public static class GitHubService
         var repo = Target(workingDir, named);
         if (!repo.IsGitHub)
             return new GitHubPullCommits(Array.Empty<GitHubPullCommit>(), "This folder is not a GitHub repository.");
+        if (GitLabService.IsKey(repo.NameWithOwner))
+            return await GitLabService.CommitsAsync(workingDir, repo.NameWithOwner!, number, ct);
 
         // One compact JSON object per line (tojson, printed raw), so a message with tabs and newlines
         // in it comes through as data rather than as the delimiters of some ad-hoc format.
@@ -386,6 +417,8 @@ public static class GitHubService
             return new GitHubCommitDiff(sha, Array.Empty<GitHubPullFile>(), "This folder is not a GitHub repository.");
         if (!IsCommitSha(sha))
             return new GitHubCommitDiff(sha, Array.Empty<GitHubPullFile>(), "That is not a commit of this pull request.");
+        if (GitLabService.IsKey(repo.NameWithOwner))
+            return await GitLabService.CommitDiffAsync(workingDir, repo.NameWithOwner!, sha, ct);
 
         // The diff media type answers with the same unified patch `gh pr diff` gives for a whole
         // review, so it goes through the same splitter and the same caps.
@@ -413,9 +446,11 @@ public static class GitHubService
         // The path is a URL segment sequence, not one segment: the slashes separate, everything else
         // is escaped. Without this a "#" or a space in a name silently truncates the request.
         var encoded = string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
-        var (ok, stdout, error) = await GhAsync(workingDir, ct,
-            "api", "-H", "Accept: application/vnd.github.raw",
-            $"repos/{repo.NameWithOwner}/contents/{encoded}?ref={sha}");
+        var (ok, stdout, error) = GitLabService.IsKey(repo.NameWithOwner)
+            ? await GitLabService.FileAsync(workingDir, repo.NameWithOwner!, path, sha, ct)
+            : await GhAsync(workingDir, ct,
+                "api", "-H", "Accept: application/vnd.github.raw",
+                $"repos/{repo.NameWithOwner}/contents/{encoded}?ref={sha}");
         if (!ok) return new GitHubFileContent(path, sha, "", false, error);
 
         var truncated = stdout.Length > MaxFileChars;
@@ -583,15 +618,23 @@ public static class GitHubService
         public string? Message { get; set; }
     }
 
+    /// <summary>Which forge's CLI to run.</summary>
+    internal enum Cli { GitHub, GitLab }
+
+    /// <summary>Run gh in a folder — see <see cref="CliAsync"/>.</summary>
+    private static Task<(bool Ok, string Stdout, string? Error)> GhAsync(
+        string cwd, CancellationToken ct, params string[] args) => CliAsync(Cli.GitHub, cwd, ct, args);
+
     /// <summary>
-    /// Run gh in a folder. Returns whether it succeeded, its stdout, and — when it didn't — a message
-    /// fit to put in front of someone: gh's own stderr says "gh auth login" or "no default remote
-    /// repository" better than anything this layer could invent.
+    /// Run gh or glab in a folder. Returns whether it succeeded, its stdout, and — when it didn't — a
+    /// message fit to put in front of someone: the CLI's own stderr says "gh auth login" or "no default
+    /// remote repository" better than anything this layer could invent.
     /// </summary>
-    private static async Task<(bool Ok, string Stdout, string? Error)> GhAsync(
-        string cwd, CancellationToken ct, params string[] args)
+    internal static async Task<(bool Ok, string Stdout, string? Error)> CliAsync(
+        Cli cli, string cwd, CancellationToken ct, params string[] args)
     {
-        var psi = new ProcessStartInfo("gh")
+        var (exe, forge) = cli == Cli.GitLab ? ("glab", "GitLab") : ("gh", "GitHub");
+        var psi = new ProcessStartInfo(exe)
         {
             WorkingDirectory = cwd,
             RedirectStandardOutput = true,
@@ -607,11 +650,17 @@ public static class GitHubService
         psi.Environment["GH_PAGER"] = "";
         psi.Environment["GH_NO_UPDATE_NOTIFIER"] = "1";
         psi.Environment["GH_PROMPT_DISABLED"] = "1";
+        // glab's equivalents: no pager, no "a new release is out" line, no prompts, no telemetry.
+        psi.Environment["GLAB_PAGER"] = "";
+        psi.Environment["GLAB_CHECK_UPDATE"] = "false";
+        psi.Environment["NO_PROMPT"] = "1";
+        psi.Environment["GLAB_SEND_TELEMETRY"] = "false";
+        psi.Environment["NO_COLOR"] = "1";
 
         try
         {
             using var p = Process.Start(psi);
-            if (p is null) return (false, "", "Could not start the GitHub CLI.");
+            if (p is null) return (false, "", $"Could not start the {forge} CLI.");
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(NetworkTimeoutMs);
@@ -632,16 +681,16 @@ public static class GitHubService
                 // and leave two cancelled tasks for the finalizer to report as unobserved.
                 try { await Task.WhenAll(stdout, stderr); } catch { /* cancelled with the kill */ }
                 ct.ThrowIfCancellationRequested(); // the caller went away — not a timeout
-                return (false, "", "GitHub did not answer in time.");
+                return (false, "", $"{forge} did not answer in time.");
             }
 
             if (p.ExitCode == 0) return (true, stdout.Result, null);
             var message = stderr.Result.Trim();
-            return (false, "", message.Length > 0 ? FirstLines(message) : $"The GitHub CLI failed (exit {p.ExitCode}).");
+            return (false, "", message.Length > 0 ? FirstLines(message) : $"The {forge} CLI failed (exit {p.ExitCode}).");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
         {
-            return (false, "", "The GitHub CLI (gh) is not installed, or is not on this machine's PATH.");
+            return (false, "", $"The {forge} CLI ({exe}) is not installed, or is not on this machine's PATH.");
         }
     }
 

@@ -25,6 +25,7 @@ import { onOpenChatMarks } from "@/lib/chatMarks";
 import { EXPLORER_GUARD, fileEntryFromPath, useFileTabs, type FileTabs } from "@/lib/useFileTabs";
 import { linkTabLabel, MAX_LINKS, useSessionLinks } from "@/lib/sessionLinks";
 import { parsePullKey, pullKey, useSessionPulls } from "@/lib/sessionPulls";
+import { repoShortName } from "@/lib/sessionRepos";
 import { connectionTarget, MAX_REMOTES, remoteTabLabel, useSessionRemotes } from "@/lib/sessionRemotes";
 import { MAX_WIDGETS, sameInstance, useSessionWidgets, useWidgetFeeds, useWidgetTypes } from "@/lib/sessionWidgets";
 import { widgetIcon } from "@/lib/widgetIcons";
@@ -1495,7 +1496,7 @@ ${text}` : text });
                   reading as one. Nothing is said for the session's own, which is the usual case. */}
               {p.repo && (
                 <span className="max-w-[6rem] shrink-0 truncate text-xs text-muted-foreground">
-                  {p.repo.split("/")[1] ?? p.repo}
+                  {repoShortName(p.repo)}
                 </span>
               )}
               <span className="shrink-0 text-xs text-muted-foreground">#{p.number}</span>
