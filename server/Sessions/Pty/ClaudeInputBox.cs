@@ -21,10 +21,11 @@ namespace Hangar.Server.Sessions.Pty;
 ///   ⏵⏵ auto mode on
 /// </code>
 /// <para>Read with the pens, not as text, because an empty box is not empty: it shows a placeholder
-/// (<c>Try "refactor &lt;filepath&gt;"</c>) that plain text cannot tell from the same words typed in.
-/// Claude draws that placeholder dim and what you type in the plain pen, so a draft is any visible
-/// character in the box that isn't dim. Inverse cells are skipped too: a TUI that paints its own
-/// cursor does so in inverse, sometimes on the first letter of the placeholder.</para>
+/// (<c>Try "refactor &lt;filepath&gt;"</c>) or a prompt Claude suggests you send next, which plain text
+/// cannot tell from the same words typed in. Claude draws those dim or in a grey of its own, and what
+/// you type in the plain pen, so a draft is any visible character in the box that is neither. Inverse
+/// cells are skipped too: a TUI that paints its own cursor does so in inverse, sometimes on the first
+/// letter of the placeholder.</para>
 /// <para>Best-effort, like every screen reading. While a dialog has replaced the box (a permission
 /// prompt) there is no box to read, and a draft behind it reads as none until the box comes back.</para>
 /// </remarks>
@@ -52,9 +53,25 @@ internal static class ClaudeInputBox
                 var cell = screen.CellAt(x, y);
                 if (cell.IsBlank || cell.IsWideTail) continue;
                 if ((cell.Pen.Flags & (Pen.Dim | Pen.Inverse | Pen.Invisible)) != 0) continue;
+                if (IsGrey(cell.Pen.Fg)) continue;
                 return true;
             }
         return false;
+    }
+
+    // A mid grey set explicitly, in any of the spellings a colour has: the suggested prompt comes as
+    // 38;2;95;95;95 with no dim attribute. Near-black and near-white don't count: a theme can use those
+    // for ordinary text.
+    private static bool IsGrey(int color)
+    {
+        if (color < 0) return false; // the terminal's default: what typed text is drawn in
+        if ((color & Pen.TrueColor) != 0)
+        {
+            int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
+            return r == g && g == b && r is >= 0x40 and <= 0xC0;
+        }
+        // Bright black, and the same span of the 256-colour palette's grey ramp (8 + 10 per step).
+        return color == 8 || color is >= 238 and <= 250;
     }
 
     /// <summary>
