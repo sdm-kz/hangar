@@ -86,7 +86,8 @@ screenshot is this session as a chat):
   (AskUserQuestion) answered in a form — pick options or type your own, and the choices are typed into
   its dialog in the terminal. A question whose options carry previews shows the picked one's preview,
   rendered as Markdown with its lines kept as written, and only its options can be picked, as in the
-  terminal. The question is taken from Claude's hooks when the transcript doesn't have it yet. A message
+  terminal. The question is taken from Claude's hooks when the transcript doesn't have it yet. When a
+  command in the same message needs a permission first, that is offered first and the question after it. A message
   sent while Claude is working waits in Claude's queue, as one
   typed in the terminal does: the chat shows it as a dashed "Queued" bubble until Claude takes it —
   after the turn, or between two of its steps, when it is marked "Sent while Claude was working".
@@ -549,7 +550,8 @@ screenshot is this session as a chat):
   an **amber ring** when it is blocked on you, a **red cross** when the last turn died on an API
   error, and a green tick for a turn that finished while you were looking elsewhere (that one clears
   once you have read it). Where the hooks never say a turn ended (you pressed Esc, or its last
-  callback was lost) the screen settles it: the interruption notice at once, or Claude sitting at its
+  callback was lost) the screen settles it: the interruption notice at once, the input box back where a
+  dialog you dismissed was, or Claude sitting at its
   prompt for three minutes with nothing drawn and no callback. The two that want you name
   themselves: hover a waiting row and it says which command the permission dialog is asking to
   run — *Wants to run Bash: git push --force* — and

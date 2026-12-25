@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "./Markdown";
-import { ChatQuestion, parseQuestions } from "./ChatQuestion";
+import { ChatQuestion, parseQuestions, permissionOnScreen } from "./ChatQuestion";
 import { ChatPlan, parsePlan } from "./ChatPlan";
 import { ChatSideQuestion } from "./ChatSideQuestion";
 import { steppedZoom, usePersistentZoom, useWheelZoom, ZoomControls, zoomKey } from "./ZoomControls";
@@ -114,6 +114,14 @@ function askedText(i: ChatItem): string {
 
 // Between the keys that answer a question or a plan: each one redraws Claude's dialog before it takes the next.
 const QUESTION_KEY_GAP_MS = 150;
+
+// How often the terminal is read for which dialog is up, while a permission and a question both wait.
+const DIALOG_POLL_MS = 500;
+
+// A tool permission, by the words of what a waiting session is blocked on. A question and a plan come through
+// the same hook, and have cards of their own.
+const isPermission = (label?: string) =>
+  !!label?.startsWith("Wants to run ") && !/^Wants to run (AskUserQuestion|ExitPlanMode)\b/.test(label);
 
 // The find key: ⌘F on a Mac, where Ctrl+F moves the caret in the message box; Ctrl+F elsewhere.
 
@@ -522,16 +530,37 @@ export function ChatView({
     askedNow ??
     (asked && items.find((i) => i.kind === "tool" && i.id === asked.id && !i.result)) ??
     items[items.length - 1];
-  const questionKey =
+  const askedQuestion =
     !closed && last?.kind === "tool" && last.name === "AskUserQuestion" && !last.result && parseQuestions(last.input)
       ? last.key
       : null;
   // The same for a plan waiting on approval: its ExitPlanMode, unanswered.
-  const planKey =
+  const askedPlan =
     !closed && last?.kind === "tool" && last.name === "ExitPlanMode" && !last.result && parsePlan(last.input)
       ? last.key
       : null;
   const readScreen = useCallback(() => terminalRef.current?.screenLines() ?? [], [terminalRef]);
+  // Claude puts up one dialog at a time: a command asking for permission in the same message as the question
+  // holds it back. The terminal shows which of the two is up, and that one is answered from here.
+  const [permissionFirst, setPermissionFirst] = useState(false);
+  const permissionToo = waiting && isPermission(activityLabel) && !!(askedQuestion || askedPlan);
+  const askedInput = last?.kind === "tool" ? last.input : null;
+  const permissionUp = useCallback(
+    () => permissionOnScreen(readScreen(), parseQuestions(askedInput) ?? []),
+    [readScreen, askedInput]
+  );
+  useEffect(() => {
+    if (!permissionToo) return;
+    const read = () => setPermissionFirst(permissionUp());
+    read();
+    const timer = window.setInterval(read, DIALOG_POLL_MS);
+    return () => {
+      window.clearInterval(timer);
+      setPermissionFirst(false);
+    };
+  }, [permissionToo, permissionUp]);
+  const questionKey = permissionFirst ? null : askedQuestion;
+  const planKey = permissionFirst ? null : askedPlan;
   const answerQuestion = async (keys: string[]) => {
     for (const k of keys) {
       if (!terminalRef.current?.sendKeys(k)) return false;
@@ -541,6 +570,8 @@ export function ChatView({
     return true;
   };
   const keys = (data: string) => {
+    // The question took the permission's place since the terminal was last read: the key would answer that.
+    if (permissionToo && !permissionUp()) return setPermissionFirst(false);
     if (!terminalRef.current?.sendKeys(data)) return;
     window.setTimeout(() => pokeRef.current(), 300);
   };
@@ -921,6 +952,7 @@ export function ChatView({
                           input={item.input}
                           result={item.result}
                           pending={item.key === questionKey}
+                          held={permissionFirst && item.key === askedQuestion}
                           readScreen={readScreen}
                           onAnswer={answerQuestion}
                           onShowTerminal={onShowTerminal}
@@ -931,6 +963,7 @@ export function ChatView({
                           input={item.input}
                           result={item.result}
                           pending={item.key === planKey}
+                          held={permissionFirst && item.key === askedPlan}
                           readScreen={readScreen}
                           onAnswer={answerQuestion}
                           onShowTerminal={onShowTerminal}
@@ -1128,7 +1161,7 @@ function WaitingBar({
   onKeys: (data: string) => void;
   onShowTerminal: () => void;
 }) {
-  const permission = !!label?.startsWith("Wants to run ") && !/^Wants to run (AskUserQuestion|ExitPlanMode)\b/.test(label);
+  const permission = isPermission(label);
   return (
     <div className="mx-auto mb-2 w-full max-w-3xl px-4">
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">

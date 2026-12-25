@@ -761,13 +761,15 @@ public sealed class SessionManager : IDisposable
     }
 
     /// <summary>
-    /// Settle a turn the hooks never closed. The hooks say working until a <c>Stop</c>, and there are
-    /// two ways not to get one: you cut the turn short with Esc, which runs no <c>Stop</c> by design, or
-    /// the turn ended and its <c>Stop</c> was lost or overtaken by a stray event. Either way the session
-    /// kept its working mark (and its share of the activity count) until the next prompt, and its
+    /// Settle a turn the hooks never closed. The hooks say working (or waiting) until a <c>Stop</c>, and there
+    /// are three ways not to get one: you cut the turn short with Esc, which runs no <c>Stop</c> by design,
+    /// you dismissed a dialog with it, or the turn ended and its <c>Stop</c> was lost or overtaken by a stray
+    /// event. Either way the session kept its mark (and its share of the activity count) until the next
+    /// prompt, and its
     /// schedules held their prompts back. The screen is the only witness: for an interrupt, the notice
     /// Claude leaves above its input box, read once the terminal has gone quiet and no hook has arrived
-    /// for a moment; otherwise, Claude sitting at its prompt with nothing drawn and nothing heard for
+    /// for a moment; for a dialog, the input box being back in its place; otherwise, Claude sitting at its
+    /// prompt with nothing drawn and nothing heard for
     /// <see cref="StaleTurnAfter"/>. Run where the marks are read (the hub's snapshot) and when the
     /// terminal goes quiet, so it holds whether or not a browser is watching — the schedules read the
     /// hook status directly.
@@ -792,8 +794,22 @@ public sealed class SessionManager : IDisposable
             return;
         }
 
-        // Waiting is left alone: a dialog that sits for an hour is a dialog nobody has answered yet.
-        if (!st.Busy || st.Waiting) return;
+        if (st.Waiting)
+        {
+            // A dialog that sits for an hour is a dialog nobody has answered yet. But one that is up takes
+            // the input box's place, so with the box back and nothing being drawn (a command you allowed keeps
+            // its clock moving) it was dismissed: declining a plan leaves no notice, only this.
+            if (!st.OnDialog) return;
+            var quiet = InterruptSettle - TimeSpan.FromMilliseconds(term.MillisSinceOutput);
+            if (quiet > TimeSpan.Zero)
+            {
+                if (lookAgain) _ = Task.Delay(quiet).ContinueWith(_ => EndTurnSeenOnScreen(s, lookAgain: true), TaskScheduler.Default);
+                return;
+            }
+            if (term.ShowsIdlePrompt) _hooks.EndTurnSeenOnScreen(s.Id, st.LastEventAt, "Dismissed");
+            return;
+        }
+        if (!st.Busy) return;
         // A turn keeps its spinner moving (its clock counts the seconds) and every tool it runs is a
         // hook, so minutes of neither is a turn that is over. Both clocks, because thinking can go a
         // while without a hook, and because the spinner's words, which the screen check below looks

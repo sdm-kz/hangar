@@ -85,6 +85,7 @@ export function ChatPlan({
   input,
   result,
   pending,
+  held,
   readScreen,
   onAnswer,
   onShowTerminal,
@@ -95,6 +96,8 @@ export function ChatPlan({
   result?: ToolResult;
   /** Claude is waiting on this plan now: it can be answered from here. */
   pending: boolean;
+  /** Claude asks for approval once the permission that is up is answered. */
+  held: boolean;
   /** The terminal's lines on screen, to read the dialog's choices from. */
   readScreen: () => string[];
   /** Type these keys into the terminal, in order; resolves false if the terminal wasn't there to take them. */
@@ -159,7 +162,9 @@ export function ChatPlan({
           ? "Plan not approved"
           : sent
             ? "Claude's plan"
-            : "Claude's plan — not answered";
+            : held
+              ? "Claude's plan — answer the permission below first"
+              : "Claude's plan — not answered";
 
   return (
     <div className={cn("rounded-lg border bg-background text-sm", live && "border-primary/30")}>

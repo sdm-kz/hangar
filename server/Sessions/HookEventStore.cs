@@ -7,6 +7,11 @@ namespace Hangar.Server.Sessions;
 public sealed record HookStatus(
     bool Busy,
     bool Waiting,
+    /// <summary>
+    /// Whether what it waits on is a dialog Claude draws in place of its input box (a permission, a question,
+    /// a plan): the box being back then says the dialog is gone.
+    /// </summary>
+    bool OnDialog,
     string? CurrentTool,
     DateTimeOffset LastEventAt,
     /// <summary>
@@ -48,6 +53,7 @@ public sealed class HookEventStore
     {
         public bool Busy;
         public bool Waiting;
+        public bool OnDialog;
         public string? CurrentTool;
         public string? WaitingOn;
         public string? Failure;
@@ -87,7 +93,7 @@ public sealed class HookEventStore
         {
             lock (s.Gate)
                 status = new HookStatus(
-                    s.Busy, s.Waiting, s.CurrentTool, s.LastEventAt, s.WaitingOn, s.Failure, s.FailureMessage);
+                    s.Busy, s.Waiting, s.OnDialog, s.CurrentTool, s.LastEventAt, s.WaitingOn, s.Failure, s.FailureMessage);
             return true;
         }
         status = default!;
@@ -97,9 +103,8 @@ public sealed class HookEventStore
     /// <summary>
     /// The question or plan the session's dialog is up for, or null. For the chat, which otherwise has only
     /// the transcript to draw it from: Claude Code can hold back a message's lines while the question in it
-    /// is still open, and the chat then has nothing to answer. A question turned down
-    /// in the terminal can stay here until the next prompt or the turn's end, since no hook says so; the
-    /// transcript has its result by then.
+    /// is still open, and the chat then has nothing to answer. One turned down in the
+    /// terminal can stay here a little longer, since no hook says so; the transcript has its result by then.
     /// </summary>
     public AskedCall? Asked(string sessionId)
     {
@@ -193,6 +198,7 @@ public sealed class HookEventStore
                     // Paused on a permission dialog: not generating, waiting on the user — and, unlike
                     // every other waiting state, able to say exactly what it is asking to do.
                     s.Busy = false; s.Waiting = true;
+                    s.OnDialog = true;
                     s.WaitingOn = PermissionSummary(tool, payload);
                     // This hook has no call id; the PreToolUse before it did.
                     if (IsAsk(tool) && s.AskingId is { } callId && AskInput(payload) is { } input)
@@ -211,6 +217,8 @@ public sealed class HookEventStore
                     {
                         case true:
                             s.Busy = false; s.Waiting = true;
+                            // A teammate's question is asked with the input box still up.
+                            if (notif == "agent_needs_input") s.OnDialog = false;
                             // Claude writes this line for a human to read ("Claude needs your permission
                             // to use Bash"), so prefer it to anything we could phrase ourselves — but
                             // keep a permission summary we already have, which names the command.
@@ -251,8 +259,9 @@ public sealed class HookEventStore
 
     /// <summary>
     /// End a turn that the screen says is over but no hook did: one interrupted with Esc (<c>Stop</c>
-    /// doesn't run on a user interrupt), or one whose <c>Stop</c> never landed or was overtaken by a
-    /// stray event. Either way the session would read as working until its next prompt.
+    /// doesn't run on a user interrupt), one that ended with its dialog dismissed, or one whose <c>Stop</c>
+    /// never landed or was overtaken by a stray event. Either way the session would read as working, or as
+    /// waiting on you, until its next prompt.
     /// <paramref name="why"/> is what the caller saw, kept with the recent events; <paramref name="seenAfter"/>
     /// is the event time it read the status at, and a hook that has landed since is newer than that
     /// screen, so it wins and nothing changes.
@@ -280,7 +289,11 @@ public sealed class HookEventStore
 
     // Leaving the waiting state drops what it was waiting on with it: a stale "Wants to run Bash: rm -rf
     // build" outliving its dialog reads as a live question, and there is no event that retracts one.
-    private static void Unblock(State s) => s.WaitingOn = null;
+    private static void Unblock(State s)
+    {
+        s.WaitingOn = null;
+        s.OnDialog = false;
+    }
 
     // The tools whose dialog the chat draws a card for (see Asked).
     private static bool IsAsk(string? tool) => tool is "AskUserQuestion" or "ExitPlanMode";

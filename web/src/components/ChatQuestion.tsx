@@ -85,6 +85,20 @@ export const typedAnswer = (text: string) => text.replace(/[\x00-\x1f\x7f]+/g, "
 const bare = (text: string) => text.replace(/[\s│┃|*_`]+/g, "");
 
 /**
+ * Whether the terminal shows a tool's permission dialog: its "Do you want to…?", with "1. Yes" under it. Not one
+ * of `questions` that is put the same way.
+ */
+export function permissionOnScreen(lines: string[], questions: Question[] = []): boolean {
+  return lines.some(
+    (l, i) =>
+      /^\W*do you want to\b/i.test(l) &&
+      // The question can wrap on a narrow screen.
+      lines.slice(i + 1, i + 5).some((o) => /^\W*1\.\s+Yes\b/i.test(o)) &&
+      !questions.some((q) => bare(q.question).includes(bare(l)))
+  );
+}
+
+/**
  * Whether the terminal shows the dialog at its first question, which is where {@link questionKeys} starts.
  * Another dialog can be up instead (a command run alongside, asking for permission), and a number typed there
  * would answer that. Any of the question's own words will do, since a small screen may not show them all. A
@@ -93,6 +107,7 @@ const bare = (text: string) => text.replace(/[\s│┃|*_`]+/g, "");
 export function questionOnScreen(lines: string[], questions: Question[]): boolean {
   const screen = bare(lines.join(""));
   if (!screen) return true;
+  if (permissionOnScreen(lines, questions)) return false;
   const q = questions[0];
   const words = [q.question.trim().split(/\r?\n/)[0], ...q.options.flatMap((o) => [o.label, o.description ?? ""])]
     .map((w) => bare(w).slice(0, 24))
@@ -116,6 +131,7 @@ export function ChatQuestion({
   input,
   result,
   pending,
+  held,
   readScreen,
   onAnswer,
   onShowTerminal,
@@ -124,6 +140,8 @@ export function ChatQuestion({
   result?: ToolResult;
   /** Claude is waiting on this question now: it can be answered from here. */
   pending: boolean;
+  /** Claude asks it once the permission that is up is answered. */
+  held: boolean;
   /** The terminal's lines on screen, to check the dialog is there before typing into it. */
   readScreen: () => string[];
   /** Type these keys into the terminal, in order; resolves false if the terminal wasn't there to take them. */
@@ -172,7 +190,15 @@ export function ChatQuestion({
     <div className={cn("rounded-lg border text-sm", live ? "border-primary/30 bg-background" : "bg-background")}>
       <div className="flex items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground">
         <CircleHelp className="size-3.5" />
-        <span className="flex-1">{live ? "Claude is asking" : answered ? "Claude asked" : "Claude asked — not answered"}</span>
+        <span className="flex-1">
+          {live
+            ? "Claude is asking"
+            : answered
+              ? "Claude asked"
+              : held
+                ? "Claude is asking — answer the permission below first"
+                : "Claude asked — not answered"}
+        </span>
         {answered && <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />}
       </div>
       <div className="flex flex-col gap-4 px-3 py-3">
