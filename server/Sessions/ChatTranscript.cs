@@ -69,7 +69,9 @@ public sealed record ChatChunk(
     bool Truncated,
     IReadOnlyList<ChatEntry> Entries,
     /// <summary>The session's model and context use, from its status line, when it has reported them.</summary>
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] SessionStatus? Status = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] SessionStatus? Status = null,
+    /// <summary>The question or plan Claude is waiting on you for, from its hooks: the transcript may not have it yet.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] AskedCall? Asked = null);
 
 /// <summary>The latest message of a conversation, cut to a preview: who said it (<c>you</c> or <c>claude</c>), and when.</summary>
 public sealed record LastSaid(string Who, string Text, string? Time);
@@ -93,7 +95,7 @@ public static class ChatTranscript
     /// Longest AskUserQuestion or ExitPlanMode input passed on — whole in practice (four questions of four
     /// options, or a plan of a few pages).
     /// </summary>
-    private const int MaxQuestionText = 64 * 1024;
+    internal const int MaxQuestionText = 64 * 1024;
 
     /// <summary>
     /// How much of a transcript a first read takes. A conversation that has run for days is tens of megabytes,

@@ -38,6 +38,7 @@ import type { Activity } from "./ActivityMark";
 import type { TerminalPaneHandle } from "./TerminalPane";
 import {
   applyChunk,
+  askedItem,
   chatItems,
   EMPTY_TRANSCRIPT,
   keepSameItems,
@@ -54,7 +55,7 @@ import { DropCue } from "./DropCue";
 import { fileKind } from "@/lib/fileKind";
 import { isAbsolutePath, resolvePath } from "@/lib/mdAssets";
 import type { PostponedImage } from "@/lib/postponed";
-import type { ChatEntry, SessionStatus, SlashCommand } from "@/types";
+import type { AskedCall, ChatEntry, SessionStatus, SlashCommand } from "@/types";
 import { ChatCommandContext, commandName, type ChatCommandApi } from "./ChatCommand";
 import { sessionKey, useApi, useNodeId } from "@/lib/node";
 import { loadChatDraft, onChatDraft, saveChatDraft, splitQuote, withQuote } from "@/lib/chatDraft";
@@ -96,6 +97,11 @@ const PIN_BAR_MIN_PX = 47;
 // command (a /model, a /compact) or a shell line isn't a question the replies after it answer.
 const isAsk = (i: ChatItem) =>
   i.kind === "user" || (i.kind === "command" && !i.text.startsWith("!") && /\s/.test(i.text.trim()));
+
+// A question or a plan is known by its call, so what is picked or typed in its card stays when the
+// transcript's item takes over from the one its hooks gave.
+const rowKey = (i: ChatItem) =>
+  i.kind === "tool" && i.id && (i.name === "AskUserQuestion" || i.name === "ExitPlanMode") ? i.id : i.key;
 
 /** The words of what was asked, for the line it is pinned as: a reply's own text, without the quote. */
 function askedText(i: ChatItem): string {
@@ -164,6 +170,7 @@ export function ChatView({
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState<SessionStatus | null>(null);
+  const [asked, setAsked] = useState<AskedCall | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -195,6 +202,7 @@ export function ChatView({
     setLoaded(false);
     setFailed(false);
     setStatus(null);
+    setAsked(null);
     const tick = async () => {
       window.clearTimeout(timer);
       if (inFlight) return;
@@ -207,6 +215,9 @@ export function ChatView({
         setTranscript((cur) => (transcriptRef.current = applyChunk(cur, chunk)));
         // Only when it changed: a new object every poll would redraw the whole chat every second.
         setStatus((cur) => (sameStatus(cur, chunk.status ?? null) ? cur : (chunk.status ?? null)));
+        setAsked((cur) =>
+          cur?.id === chunk.asked?.id && cur?.input === chunk.asked?.input ? cur : (chunk.asked ?? null)
+        );
         setLoaded(true);
         setFailed(false);
         ok = true;
@@ -255,6 +266,13 @@ export function ChatView({
   const info = useMemo(() => sessionInfo(status, transcript.entries), [status, transcript.entries]);
   const shown = items.length > limit ? items.slice(items.length - limit) : items;
   const hidden = items.length - shown.length;
+  // What Claude is asking, while the transcript doesn't have it. Drawn under the items rather than as one of
+  // them: a mark or a find would hold on to a key that goes when the transcript's own item comes.
+  const askedNow = useMemo(
+    () => (closed ? null : askedItem(asked, transcript.entries)),
+    [closed, asked, transcript.entries]
+  );
+  const drawn = askedNow ? [...shown, askedNow] : shown;
   const conversation = transcript.conversation;
   const images = useMemo<ChatImageSource>(
     () => ({
@@ -397,7 +415,7 @@ export function ChatView({
   }, [items]);
   useLayoutEffect(() => {
     if (atBottom.current) follow();
-  }, [items, queued, busy, activity, follow]);
+  }, [items, askedNow, queued, busy, activity, follow]);
   // Rendered Markdown and images settle after layout; keep the bottom in view while they do.
   useEffect(() => {
     const el = scrollRef.current;
@@ -497,9 +515,13 @@ export function ChatView({
   useWheelZoom(scrollRef, stepZoom);
 
   const waiting = activity === "waiting";
-  // A question Claude is waiting on: the newest thing in the conversation is its AskUserQuestion, with no
-  // answer yet. Read off the transcript, so it doesn't need the hooks' "waiting" to be seen.
-  const last = items[items.length - 1];
+  // A question Claude is waiting on: the call its hooks say it is asking (another call of the same message
+  // can come after it), or else the newest thing in the conversation is its AskUserQuestion, with no answer
+  // yet. That much is read off the transcript, so it doesn't need the hooks' "waiting" to be seen.
+  const last =
+    askedNow ??
+    (asked && items.find((i) => i.kind === "tool" && i.id === asked.id && !i.result)) ??
+    items[items.length - 1];
   const questionKey =
     !closed && last?.kind === "tool" && last.name === "AskUserQuestion" && !last.result && parseQuestions(last.input)
       ? last.key
@@ -881,7 +903,7 @@ export function ChatView({
                   <Loader2 className="size-4 animate-spin" />
                   {failed ? "Couldn't read the conversation. Trying again…" : "Reading the conversation…"}
                 </p>
-              ) : items.length === 0 && queued.length === 0 ? (
+              ) : drawn.length === 0 && queued.length === 0 ? (
                 <p className="self-center py-8 text-center text-sm text-muted-foreground">
                   {closed
                     ? "This session left no conversation to show."
@@ -891,14 +913,15 @@ export function ChatView({
                 </p>
               ) : (
                 // Each in a box of its own, with nothing of its own to lay out, for find to know it by.
-                shown.map((item) => (
-                  <Fragment key={item.key}>
-                    <div data-find-key={item.key} className="contents">
+                drawn.map((item) => (
+                  <Fragment key={rowKey(item)}>
+                    <div data-find-key={item === askedNow ? undefined : item.key} className="contents">
                       {item.kind === "tool" && item.name === "AskUserQuestion" && parseQuestions(item.input) ? (
                         <ChatQuestion
                           input={item.input}
                           result={item.result}
                           pending={item.key === questionKey}
+                          readScreen={readScreen}
                           onAnswer={answerQuestion}
                           onShowTerminal={onShowTerminal}
                         />

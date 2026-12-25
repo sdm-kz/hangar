@@ -89,6 +89,16 @@ export interface ClaudeConversation {
   size: number;
 }
 
+/** A question or a plan Claude is waiting on you for, as its hooks reported it. */
+export interface AskedCall {
+  /** The tool call's id, the same as its tool_use block has in the transcript. */
+  id: string;
+  /** AskUserQuestion or ExitPlanMode. */
+  name: string;
+  /** Its input as JSON text. */
+  input: string;
+}
+
 /** A read of the transcript from an offset on; `reset` drops what the reader had before. */
 export interface ChatChunk {
   conversation: string | null;
@@ -97,6 +107,8 @@ export interface ChatChunk {
   truncated: boolean;
   entries: ChatEntry[];
   status?: SessionStatus | null;
+  /** What Claude is asking right now, which the transcript may not have yet. */
+  asked?: AskedCall | null;
 }
 
 /** A slash command Claude takes in a session's folder (GET /api/sessions/{id}/commands). */

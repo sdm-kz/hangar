@@ -80,6 +80,27 @@ export function questionKeys(questions: Question[], answers: Answer[]): string[]
 // eslint-disable-next-line no-control-regex
 export const typedAnswer = (text: string) => text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
 
+// Text as it can be looked for on the screen: without the spaces and frame a wrapped line gains, or the
+// Markdown marks a drawn one loses.
+const bare = (text: string) => text.replace(/[\s│┃|*_`]+/g, "");
+
+/**
+ * Whether the terminal shows the dialog at its first question, which is where {@link questionKeys} starts.
+ * Another dialog can be up instead (a command run alongside, asking for permission), and a number typed there
+ * would answer that. Any of the question's own words will do, since a small screen may not show them all. A
+ * blank screen says nothing either way: no terminal, which the typing then finds out.
+ */
+export function questionOnScreen(lines: string[], questions: Question[]): boolean {
+  const screen = bare(lines.join(""));
+  if (!screen) return true;
+  const q = questions[0];
+  const words = [q.question.trim().split(/\r?\n/)[0], ...q.options.flatMap((o) => [o.label, o.description ?? ""])]
+    .map((w) => bare(w).slice(0, 24))
+    // Not the short ones: a "Yes" is on a permission's dialog too.
+    .filter((w) => w.length >= 8);
+  return !words.length || words.some((w) => screen.includes(w));
+}
+
 /** The answers out of the tool result Claude got: `"question"="answer"` pairs. */
 function answeredPairs(result: string): Map<string, string> {
   const pairs = new Map<string, string>();
@@ -95,6 +116,7 @@ export function ChatQuestion({
   input,
   result,
   pending,
+  readScreen,
   onAnswer,
   onShowTerminal,
 }: {
@@ -102,6 +124,8 @@ export function ChatQuestion({
   result?: ToolResult;
   /** Claude is waiting on this question now: it can be answered from here. */
   pending: boolean;
+  /** The terminal's lines on screen, to check the dialog is there before typing into it. */
+  readScreen: () => string[];
   /** Type these keys into the terminal, in order; resolves false if the terminal wasn't there to take them. */
   onAnswer: (keys: string[]) => Promise<boolean>;
   onShowTerminal: () => void;
@@ -132,6 +156,10 @@ export function ChatQuestion({
 
   const submit = async () => {
     if (!complete || sending) return;
+    if (!questionOnScreen(readScreen(), questions)) {
+      setError("The terminal isn't showing this question, so nothing was sent. Another one may be up first: answer in the terminal.");
+      return;
+    }
     setSending(true);
     setError(null);
     const ok = await onAnswer(questionKeys(questions, answers));

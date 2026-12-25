@@ -77,6 +77,9 @@ while it holds fewer than 200 messages and tool steps — a few Reads of PDFs or
 their own — and says `truncated: true` when it stopped short of the top. Each answer also carries
 `status` — the session's `model`, `contextPercent` and `contextWindow` as its status line last reported
 them — once there is one; assistant entries carry their `model` and `context` (tokens in context).
+While Claude waits on a question or a plan, the answer carries it as `asked` — the call's `id`, its `name`
+(`AskUserQuestion` or `ExitPlanMode`) and its `input` as JSON text — taken from Claude's hooks, since the
+transcript may not have the call until it is answered.
 
 **Side questions.** A `/btw` and its answer never reach the transcript, so the chat keeps them itself:
 `GET /api/sessions/{id}/btw?conversation=<id>` (bearer token) lists them, oldest first, each with `id`,

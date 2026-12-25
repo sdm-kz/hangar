@@ -1390,7 +1390,7 @@ internal static class Program
         // passes back the conversation and offset of its last read and gets only what was added since; a
         // conversation that changed under it (a /clear starts a new one) comes back from the top, marked reset.
         app.MapGet("/api/sessions/{id}/chat", (string id, string? conversation, long? offset, SessionManager mgr,
-            StatusLineStore status) =>
+            StatusLineStore status, HookEventStore hooks) =>
         {
             var info = mgr.GetAny(id);
             if (info is null) return Results.NotFound();
@@ -1402,7 +1402,7 @@ internal static class Program
                 var chunk = conv is null || ChatTranscriptPath(info.WorkingDirectory, conv) is not { } path
                     ? new ChatChunk(conv, 0, conversation is not null && conversation != conv, false, [])
                     : ChatTranscript.Read(path, conv, conversation, offset ?? 0);
-                return Results.Ok(chunk with { Status = status.Get(id) });
+                return Results.Ok(chunk with { Status = status.Get(id), Asked = hooks.Asked(id) });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

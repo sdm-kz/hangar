@@ -26,6 +26,12 @@ public sealed record HookStatus(
     string? FailureMessage);
 
 /// <summary>
+/// A question or a plan Claude is waiting on you for, as its hooks reported it: the tool
+/// (<c>AskUserQuestion</c>, <c>ExitPlanMode</c>), the call's id, and its input as JSON text.
+/// </summary>
+public sealed record AskedCall(string Id, string Name, string Input);
+
+/// <summary>
 /// Collects Claude Code hook callbacks (delivered to <c>POST /api/hooks</c>) and turns them into a
 /// per-session live status — busy (generating), waiting (on a permission/idle prompt), and the tool
 /// currently running. Keyed by <em>our</em> session GUID (the hook posts it back via the
@@ -47,6 +53,8 @@ public sealed class HookEventStore
         public string? Failure;
         public string? FailureMessage;
         public DateTimeOffset LastEventAt;
+        public string? AskingId; // id of the last question or plan call Claude started, until it is over
+        public AskedCall? Asked; // that call, once its dialog is up
         public string? ClaudeSessionId; // Claude Code's own session id (for --resume of the exact convo)
         public readonly Queue<string> Recent = new(); // last few "event[:tool]" strings, for debug/logging
         public readonly object Gate = new();
@@ -84,6 +92,20 @@ public sealed class HookEventStore
         }
         status = default!;
         return false;
+    }
+
+    /// <summary>
+    /// The question or plan the session's dialog is up for, or null. For the chat, which otherwise has only
+    /// the transcript to draw it from: Claude Code can hold back a message's lines while the question in it
+    /// is still open, and the chat then has nothing to answer. A question turned down
+    /// in the terminal can stay here until the next prompt or the turn's end, since no hook says so; the
+    /// transcript has its result by then.
+    /// </summary>
+    public AskedCall? Asked(string sessionId)
+    {
+        if (_byId.TryGetValue(sessionId, out var s))
+            lock (s.Gate) return s.Asked;
+        return null;
     }
 
     /// <summary>Drop a session's hook state (on session removal).</summary>
@@ -132,20 +154,32 @@ public sealed class HookEventStore
             {
                 case "SessionStart":
                     s.Busy = false; s.Waiting = false; s.CurrentTool = null;
-                    Unblock(s); ClearFailure(s);
+                    Unblock(s); ClearFailure(s); ClearAsked(s);
                     break;
                 case "UserPromptSubmit":
                 case "UserPromptExpansion":
                     s.Busy = true; s.Waiting = false; s.CurrentTool = null;
-                    Unblock(s); ClearFailure(s);
+                    Unblock(s); ClearFailure(s); ClearAsked(s);
                     break;
                 case "PreToolUse":
                     s.Busy = true; s.Waiting = false; s.CurrentTool = tool;
                     Unblock(s); ClearFailure(s);
+                    // Another tool starting leaves an open question be: it can be a call of the same message.
+                    if (IsAsk(tool))
+                    {
+                        ClearAsked(s);
+                        s.AskingId = Str(payload, "tool_use_id") ?? Str(payload, "toolUseId");
+                    }
                     break;
                 case "PostToolUse":
                 case "PostToolUseFailure":
                 case "PostToolBatch":
+                    // A command run alongside a question finishing isn't the question's answer: its dialog is
+                    // still up. Only while the question is what is waited on: another permission asked for since
+                    // may be the one this answers.
+                    if (s is { Waiting: true, Asked: { } open } && tool is not null && tool != open.Name
+                        && s.WaitingOn == PermissionSummary(open.Name, default)) break;
+                    if (tool is null || IsAsk(tool)) ClearAsked(s);
                     // A tool that ran is also the answer to the permission dialog that was asking about
                     // it: approving one is the one path out of Waiting that fires no event of its own.
                     s.Busy = true; s.Waiting = false; s.CurrentTool = null;
@@ -160,10 +194,14 @@ public sealed class HookEventStore
                     // every other waiting state, able to say exactly what it is asking to do.
                     s.Busy = false; s.Waiting = true;
                     s.WaitingOn = PermissionSummary(tool, payload);
+                    // This hook has no call id; the PreToolUse before it did.
+                    if (IsAsk(tool) && s.AskingId is { } callId && AskInput(payload) is { } input)
+                        s.Asked = new AskedCall(callId, tool!, input);
                     break;
                 case "PermissionDenied":
                     s.Waiting = false;
                     Unblock(s);
+                    if (IsAsk(tool)) ClearAsked(s);
                     break;
                 case "Notification":
                     // Map the notification type to a waiting transition: a genuine "needs you" prompt
@@ -186,7 +224,7 @@ public sealed class HookEventStore
                     // The turn ended on an API error rather than an answer. Same stop as below, plus the
                     // reason — the one thing that distinguishes it from a job well done.
                     s.Busy = false; s.Waiting = false; s.CurrentTool = null;
-                    Unblock(s);
+                    Unblock(s); ClearAsked(s);
                     // Two spellings in the wild: the docs match this hook on `error_type`
                     // (rate_limit, overloaded, server_error, …), while shipped integrations read
                     // `error`. Take either, and still record the failure when neither is there —
@@ -197,7 +235,7 @@ public sealed class HookEventStore
                 case "Stop":
                 case "SessionEnd":
                     s.Busy = false; s.Waiting = false; s.CurrentTool = null;
-                    Unblock(s); ClearFailure(s);
+                    Unblock(s); ClearFailure(s); ClearAsked(s);
                     break;
                 // SubagentStop, PreCompact, etc.: no status change, just the timestamp refresh above.
             }
@@ -226,7 +264,7 @@ public sealed class HookEventStore
         {
             if (s.LastEventAt != seenAfter || (!s.Busy && !s.Waiting)) return false;
             s.Busy = false; s.Waiting = false; s.CurrentTool = null;
-            Unblock(s);
+            Unblock(s); ClearAsked(s);
             s.Recent.Enqueue(why);
             while (s.Recent.Count > RecentCapacity) s.Recent.Dequeue();
         }
@@ -243,6 +281,22 @@ public sealed class HookEventStore
     // Leaving the waiting state drops what it was waiting on with it: a stale "Wants to run Bash: rm -rf
     // build" outliving its dialog reads as a live question, and there is no event that retracts one.
     private static void Unblock(State s) => s.WaitingOn = null;
+
+    // The tools whose dialog the chat draws a card for (see Asked).
+    private static bool IsAsk(string? tool) => tool is "AskUserQuestion" or "ExitPlanMode";
+
+    private static void ClearAsked(State s)
+    {
+        s.AskingId = null;
+        s.Asked = null;
+    }
+
+    // The call's input as JSON text, or null for none, or for one longer than the chat takes from the transcript.
+    private static string? AskInput(JsonElement payload) =>
+        payload.TryGetProperty("tool_input", out var v) && v.ValueKind == JsonValueKind.Object
+            && v.GetRawText() is { Length: <= ChatTranscript.MaxQuestionText } raw
+            ? raw
+            : null;
 
     // A new turn supersedes the last one's failure. Nothing retracts a StopFailure either, so without
     // this the rate limit you already retried past stays on the row until the session is closed.

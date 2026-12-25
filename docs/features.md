@@ -86,7 +86,8 @@ screenshot is this session as a chat):
   (AskUserQuestion) answered in a form — pick options or type your own, and the choices are typed into
   its dialog in the terminal. A question whose options carry previews shows the picked one's preview,
   rendered as Markdown with its lines kept as written, and only its options can be picked, as in the
-  terminal. A message sent while Claude is working waits in Claude's queue, as one
+  terminal. The question is taken from Claude's hooks when the transcript doesn't have it yet. A message
+  sent while Claude is working waits in Claude's queue, as one
   typed in the terminal does: the chat shows it as a dashed "Queued" bubble until Claude takes it —
   after the turn, or between two of its steps, when it is marked "Sent while Claude was working".
   Anything else that only

@@ -1,4 +1,4 @@
-import type { ChatChunk, ChatEntry } from "@/types";
+import type { AskedCall, ChatChunk, ChatEntry } from "@/types";
 
 /**
  * The chat view's copy of a session's transcript: every entry read so far, and where to read on from.
@@ -331,6 +331,18 @@ export function chatItems(entries: ChatEntry[]): ChatItem[] {
     items.push({ kind: "user", key: e.uuid, text: text.trim(), images, time: e.time, queued: e.queued });
   }
   return items;
+}
+
+/**
+ * The card for what Claude is asking when the transcript doesn't have the call yet, or null once it does:
+ * Claude Code can hold back a message's lines while the question in it is still open.
+ */
+export function askedItem(asked: AskedCall | null, entries: ChatEntry[]): Extract<ChatItem, { kind: "tool" }> | null {
+  if (!asked) return null;
+  // From the end: it is the newest call there is.
+  for (let i = entries.length - 1; i >= 0; i--)
+    if (entries[i].blocks?.some((b) => b.type === "tool_use" && b.id === asked.id)) return null;
+  return { kind: "tool", key: `asked:${asked.id}`, id: asked.id, name: asked.name, input: asked.input };
 }
 
 /** A user line Claude wrote itself, in one of its tag formats: the item for it, null to drop it, undefined if it isn't one. */
