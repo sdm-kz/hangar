@@ -281,7 +281,9 @@ screenshot is this session as a chat):
     line** by its number (**#**, or Ctrl/⌘G), which is centred and lit up, with the editor's caret
     put on it;
     **images** that **zoom and pan in the tab** — the mouse wheel or a pinch zooms about the spot under the pointer, a drag or a two-finger swipe on a trackpad pans, the box in the corner zooms and its percentage (or a double-click) fits the picture back — and, from **Fullscreen**, in a full-page lightbox that does the same and copies it to the clipboard (button or Ctrl/⌘C); **Markdown** rendered (Rendered/Raw toggle); **HTML** shown as the page (Preview/Source), with its own
-    zoom in the corner that reflows the page the way the browser's zoom would;
+    zoom in the corner that reflows the page the way the browser's zoom would; **3D models** (STL, 3MF)
+    turned, panned and zoomed in place, a 3MF in its own colours, or in the filaments' when Bambu Studio
+    or OrcaSlicer saved it, painted parts included;
     anything else is downloadable. **F** opens the file **full page** and brings it back (an image
     opens full size), here and in a file opened from the files sidebar, from anywhere but a text box
     or the terminal; it goes to the file the focus is on or beside, or the only one showing.

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Grid3x3, Loader2, RotateCcw } from "lucide-react";
 import type * as THREE from "three";
 import { MAX_MODEL_PREVIEW, fileExt } from "@/lib/fileKind";
+import { isSlicerColorFile, paintedPieces, readSlicerColors, type SlicerColors } from "@/lib/slicerColors";
 import { getTheme, subscribeTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -112,31 +113,39 @@ async function fetchBytes(url: string, signal: AbortSignal): Promise<ArrayBuffer
 }
 
 async function loadThree() {
-  const [THREE, { STLLoader }, { ThreeMFLoader }, { OrbitControls }] = await Promise.all([
+  const [THREE, { STLLoader }, { ThreeMFLoader }, { OrbitControls }, { unzipSync }] = await Promise.all([
     import("three"),
     import("three/addons/loaders/STLLoader.js"),
     import("three/addons/loaders/3MFLoader.js"),
     import("three/addons/controls/OrbitControls.js"),
+    import("three/addons/libs/fflate.module.js"),
   ]);
-  return { THREE, STLLoader, ThreeMFLoader, OrbitControls };
+  return { THREE, STLLoader, ThreeMFLoader, OrbitControls, unzipSync };
 }
 
 type Three = Awaited<ReturnType<typeof loadThree>>;
 
 // An STL carries no colour of its own (bar the rare per-face one), so it gets a neutral one that reads
-// against both themes' backgrounds. A 3MF brings its materials when it has any.
+// against both themes' backgrounds. A 3MF brings its materials when it has any, or its slicer's filaments.
 const MODEL_COLOR = 0x8ea2c0;
 
-function parse({ THREE, STLLoader, ThreeMFLoader }: Three, buffer: ArrayBuffer, ext: string): THREE.Object3D {
+function parse(three: Three, buffer: ArrayBuffer, ext: string): THREE.Object3D {
+  const { THREE, STLLoader, ThreeMFLoader } = three;
   if (ext === "3mf") {
     const group = new ThreeMFLoader().parse(buffer);
-    // Slicers keep filament colours in their own settings, not as 3MF materials, so their files come back
-    // in the loader's stand-in white, which the lights wash out. Only that stand-in is recoloured.
+    // A mesh with no 3MF material comes back in the loader's stand-in white, which the lights wash out. Only
+    // that stand-in is recoloured.
     group.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      for (const m of [o.material].flat())
-        if (m.name === THREE.Loader.DEFAULT_MATERIAL_NAME && m instanceof THREE.MeshPhongMaterial) m.color.setHex(MODEL_COLOR);
+      if (o instanceof THREE.Mesh && isStandIn(three, o)) o.material.color.setHex(MODEL_COLOR);
     });
+    try {
+      const files = three.unzipSync(new Uint8Array(buffer), { filter: (f) => isSlicerColorFile(f.name) });
+      const colors = readSlicerColors(files);
+      if (colors) applySlicerColors(three, group, colors);
+    } catch (e) {
+      // Settings that don't read as expected cost the model its colours, not its preview.
+      console.warn("Couldn't read the 3MF's filament colours.", e);
+    }
     return group;
   }
   const geometry = new STLLoader().parse(buffer);
@@ -148,6 +157,105 @@ function parse({ THREE, STLLoader, ThreeMFLoader }: Three, buffer: ArrayBuffer, 
     metalness: 0.05,
   });
   return new THREE.Mesh(geometry, material);
+}
+
+type StandInMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhongMaterial>;
+
+const isStandIn = ({ THREE }: Three, mesh: THREE.Mesh): mesh is StandInMesh =>
+  mesh.material instanceof THREE.MeshPhongMaterial && mesh.material.name === THREE.Loader.DEFAULT_MATERIAL_NAME;
+
+// What a filament's black and white are drawn as (linear light). Kept off the pure ones, as slicers do:
+// neither has any shade left to show the shape with.
+const FILAMENT_DARKEST = 0.03;
+const FILAMENT_BRIGHTEST = 0.8;
+
+/** Give the meshes of `group`, as the loader built it, the filaments their slicer has them printed with. */
+function applySlicerColors(three: Three, group: THREE.Group, { filaments, items, paint }: SlicerColors) {
+  const { THREE } = three;
+  const made = new Map<number, THREE.Material>();
+  const filamentMaterial = (n: number) => {
+    let m = made.get(n);
+    if (!m) {
+      const color = new THREE.Color(filaments[n - 1] ?? MODEL_COLOR);
+      for (const c of ["r", "g", "b"] as const)
+        color[c] = FILAMENT_DARKEST + color[c] * (FILAMENT_BRIGHTEST - FILAMENT_DARKEST);
+      made.set(n, (m = new THREE.MeshPhongMaterial({ color, flatShading: true })));
+    }
+    return m;
+  };
+  // What isn't printed is there to see through, as in the slicer.
+  const helperMaterial = new THREE.MeshPhongMaterial({
+    color: MODEL_COLOR,
+    flatShading: true,
+    transparent: true,
+    opacity: 0.25,
+    depthWrite: false,
+  });
+  // An object put on the plate twice shares its mesh, so its painted one is worked out once.
+  const painted = new Map<string, ReturnType<typeof paintGeometry>>();
+
+  items.forEach(({ nested, parts }, i) => {
+    const item = group.children[i];
+    parts.forEach(({ meshId, filament, helper }, j) => {
+      (nested ? item?.children[j] : item)?.traverse((o) => {
+        if (!(o instanceof THREE.Mesh) || !isStandIn(three, o)) return;
+        const mesh: THREE.Mesh = o;
+        const codes = paint.get(meshId);
+        if (helper) mesh.material = helperMaterial;
+        else if (codes && codes.length * 3 === mesh.geometry.index?.count) {
+          let p = painted.get(meshId);
+          if (!p) painted.set(meshId, (p = paintGeometry(three, mesh.geometry, codes)));
+          mesh.geometry = p.geometry;
+          mesh.material = p.filaments.map((n) => filamentMaterial(n || filament));
+        } else mesh.material = filamentMaterial(filament);
+      });
+    });
+  });
+}
+
+// The most a model's painting may add, in coordinates: a real one stays far under it.
+const MAX_PAINT_COORDS = 30_000_000;
+
+/** `source` cut up along its painting, in one group of triangles for each filament: 0 is the part's own. */
+function paintGeometry({ THREE }: Three, source: THREE.BufferGeometry, codes: (string | undefined)[]) {
+  const corners = source.index!.array;
+  const points = source.getAttribute("position").array;
+  const added: number[] = [];
+  if (corners.some((c) => c * 3 >= points.length)) throw new Error("A triangle has a corner that isn't there.");
+  const middle = (p: number, q: number) => {
+    if (added.length > MAX_PAINT_COORDS) throw new Error("The painting is too fine to draw.");
+    const at = (n: number) => (n < points.length ? points[n] : added[n - points.length]);
+    for (let k = 0; k < 3; k++) added.push((at(p * 3 + k) + at(q * 3 + k)) / 2);
+    return (points.length + added.length) / 3 - 1;
+  };
+  const byFilament = new Map<number, number[]>();
+  const piece = (filament: number, a: number, b: number, c: number) => {
+    let list = byFilament.get(filament);
+    if (!list) byFilament.set(filament, (list = []));
+    list.push(a, b, c);
+  };
+  codes.forEach((code, t) => {
+    const [a, b, c] = [corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2]];
+    if (code) paintedPieces(code, a, b, c, middle, piece);
+    else piece(0, a, b, c);
+  });
+
+  const position = new Float32Array(points.length + added.length);
+  position.set(points);
+  position.set(added, points.length);
+  const lists = [...byFilament.values()];
+  const index = new Uint32Array(lists.reduce((n, list) => n + list.length, 0));
+  const geometry = new THREE.BufferGeometry();
+  let start = 0;
+  lists.forEach((list, m) => {
+    index.set(list, start);
+    geometry.addGroup(start, list.length, m);
+    start += list.length;
+  });
+  geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  geometry.userData.triangles = codes.length; // the model's own, before the cutting
+  return { geometry, filaments: [...byFilament.keys()] };
 }
 
 /** Put `object` on a grid in a canvas inside `host`, with the camera framing it. */
@@ -166,7 +274,7 @@ function mount({ THREE, OrbitControls }: Three, host: HTMLElement, object: THREE
   object.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const g = o.geometry as THREE.BufferGeometry;
-    triangles += (g.index ? g.index.count : g.getAttribute("position").count) / 3;
+    triangles += g.userData.triangles ?? (g.index ? g.index.count : g.getAttribute("position").count) / 3;
   });
 
   const scene = new THREE.Scene();
