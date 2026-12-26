@@ -307,8 +307,9 @@ screenshot is this session as a chat):
     part is drawn afresh at three times its size for the crop, so its small print still reads.
   - **Git**: if the folder is a repo, the current **branch** is shown, changed files are
     **marked** (M/A/U/D) in the tree, and each changed file has a **Diff** view.
-  - **Search** the whole tree, **download** any file, and the tree **auto-refreshes** as files
-    change on disk (via a filesystem watcher) while preserving expanded folders.
+  - **Search** the whole tree (except `.git`, `node_modules` and hidden folders; what is in `bin`,
+    `out`, `dist` and other build-output folders is listed last), **download** any file, and the tree
+    **auto-refreshes** as files change on disk (via a filesystem watcher) while preserving expanded folders.
   - **Open on this computer** — in a browser on the machine Hangar runs on, the file viewer's header
     has **Show in Explorer** (Reveal in Finder on a Mac), which opens the file's folder with the file
     selected, and **Open in its app**, which opens it in whatever the system has for that kind of file.

@@ -856,14 +856,16 @@ ${text}` : text });
   );
 
   // A bare filename clicked in the terminal: search the working directory. Open the single hit, or
-  // offer a picker when several match.
+  // offer a picker when several match. A build's copies (bin/, dist/) count only when there is no other.
   const onTerminalFindFile = useCallback(
     async (name: string) => {
       try {
         const res = await api.searchSessionFiles(session.id, name);
         const files = res.entries.filter((e) => !e.isDir);
         const exact = files.filter((e) => e.name === name);
-        const list = (exact.length ? exact : files).map((e) => e.path);
+        const named = exact.length ? exact : files;
+        const own = named.filter((e) => !e.output);
+        const list = (own.length ? own : named).map((e) => e.path);
         if (list.length === 0) return;
         if (list.length === 1) openInFiles(list[0]);
         else setFilePicker({ name, matches: list });

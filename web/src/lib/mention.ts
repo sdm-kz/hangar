@@ -35,7 +35,8 @@ export function mentionLookup(query: string): { kind: "list"; dir: string; name:
 
 /**
  * Entries that match `name`, best first: the name starts with it, then contains it, then (for a search
- * across the tree) the path does. Shallower paths before deeper ones, then folders before files.
+ * across the tree) the path does. Shallower paths before deeper ones, then folders before files. What is in
+ * a build-output folder comes after everything else.
  */
 export function rankFiles(entries: FileEntry[], name: string): FileEntry[] {
   const q = name.toLowerCase();
@@ -48,6 +49,7 @@ export function rankFiles(entries: FileEntry[], name: string): FileEntry[] {
   const depth = (p: string) => p.split("/").length;
   scored.sort(
     (a, b) =>
+      Number(!!a[1].output) - Number(!!b[1].output) ||
       a[0] - b[0] ||
       depth(a[1].path) - depth(b[1].path) ||
       Number(b[1].isDir) - Number(a[1].isDir) ||

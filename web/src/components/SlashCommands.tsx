@@ -304,11 +304,14 @@ export function useSlashInput(
   // A suggestion that only contains what was typed, or mentions it in its description, is not what was
   // meant by a whole command typed out — /new is not /fork — so Enter takes it only when it starts with
   // what was typed, or was picked with the arrows. A file is taken unless it is what is typed already —
-  // but not for a bare "@", which Enter sends as it is unless a file was picked with the arrows.
+  // but not for a bare "@", which Enter sends as it is unless a file was picked with the arrows, and one in a
+  // build-output folder only when its name starts with what is typed.
   // A session likewise: only one whose name starts with what is typed (a "#123" is an issue as often as
   // not), or one picked with the arrows.
   const enterCompletes = filePick
-    ? mentionText(filePick) !== mentionQuery && (chosen || mentionQuery !== "")
+    ? mentionText(filePick) !== mentionQuery && (chosen ||
+        (!!mentionQuery &&
+          (!filePick.output || filePick.name.toLowerCase().startsWith(mentionQuery.toLowerCase()))))
     : sessionPick
       ? sessionPick.name !== sessionQuery &&
         (chosen ||

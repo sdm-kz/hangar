@@ -1258,14 +1258,19 @@ export const FileBrowser = forwardRef<
       return;
     }
     setSearching(true);
+    // A search with few hits walks the whole tree, and can answer after the one typed next.
+    let stale = false;
     const t = setTimeout(() => {
       api
         .searchSessionFiles(sessionId, q, rootDir || undefined)
-        .then((r) => setResults(r.entries))
-        .catch(() => setResults([]))
-        .finally(() => setSearching(false));
+        .then((r) => !stale && setResults(r.entries))
+        .catch(() => !stale && setResults([]))
+        .finally(() => !stale && setSearching(false));
     }, 300);
-    return () => clearTimeout(t);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
   }, [query, sessionId, refreshToken, changesView, commitsView, rootDir]);
 
   return (

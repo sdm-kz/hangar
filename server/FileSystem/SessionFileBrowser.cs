@@ -1,6 +1,7 @@
 namespace Hangar.Server.FileSystem;
 
-public sealed record FileEntry(string Name, string Path, bool IsDir, long Size);
+/// <param name="Output">A search hit in a build-output folder (bin, out, dist, …).</param>
+public sealed record FileEntry(string Name, string Path, bool IsDir, long Size, bool Output = false);
 
 public sealed record FileListing(string Path, IReadOnlyList<FileEntry> Entries);
 
@@ -234,11 +235,22 @@ public static class SessionFileBrowser
 
     private static readonly HashSet<string> SearchSkipDirs = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", "node_modules", "bin", "obj", ".vs", ".idea", "dist", "out", ".next", "target",
+        ".git", "node_modules",
     };
 
+    // Usually what a build or an IDE wrote, but as good a name for a folder of one's own: searched after
+    // everything else, so that their files don't use up the results.
+    private static readonly HashSet<string> SearchLastDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin", "obj", ".vs", ".idea", "dist", "out", ".next", "target",
+    };
+
+    // Hidden and system entries, and folders that can't be read, are left out by default.
+    private static readonly EnumerationOptions SearchOptions = new();
+
     /// <summary>Recursively find files whose name matches <paramref name="query"/> (case-insensitive),
-    /// skipping heavy/hidden directories, capped at <paramref name="max"/> results.</summary>
+    /// skipping hidden directories, <c>.git</c> and <c>node_modules</c>, capped at <paramref name="max"/>
+    /// results. The ones in build-output folders come last, marked <see cref="FileEntry.Output"/>.</summary>
     public static IReadOnlyList<FileEntry> Search(string root, string query, int max = 200)
     {
         var results = new List<FileEntry>();
@@ -257,39 +269,45 @@ public static class SessionFileBrowser
         var byPath = qPath.Contains('/');
 
         var stack = new Stack<string>();
+        var last = new Stack<string>();
         stack.Push(fullRoot);
-        while (stack.Count > 0 && results.Count < max)
+        while (stack.Count + last.Count > 0 && results.Count < max)
         {
-            var dir = stack.Pop();
+            var output = stack.Count == 0;
+            var dir = output ? last.Pop() : stack.Pop();
             string[] files, subs;
-            try { files = Directory.GetFiles(dir); subs = Directory.GetDirectories(dir); }
+            try
+            {
+                files = Directory.GetFiles(dir, "*", SearchOptions);
+                subs = Directory.GetDirectories(dir, "*", SearchOptions);
+            }
             catch { continue; }
 
             foreach (var f in files)
             {
                 if (results.Count >= max) break;
-                if (IsHidden(f)) continue;
                 var name = Path.GetFileName(f);
-                var rel = RelOf(root, f);
                 var hit = byPath
-                    ? rel.Contains(qPath, StringComparison.OrdinalIgnoreCase)
+                    ? RelOf(root, f).Contains(qPath, StringComparison.OrdinalIgnoreCase)
                         || f.Replace('\\', '/').Contains(qPath, StringComparison.OrdinalIgnoreCase)
                     : name.Contains(q, StringComparison.OrdinalIgnoreCase);
                 if (hit)
                 {
                     long size = 0;
                     try { size = new FileInfo(f).Length; } catch { }
-                    results.Add(new FileEntry(name, rel, false, size));
+                    results.Add(new FileEntry(name, RelOf(root, f), false, size, output));
                 }
             }
             foreach (var d in subs)
             {
                 var name = Path.GetFileName(d);
-                if (SearchSkipDirs.Contains(name) || IsHidden(d)) continue;
-                stack.Push(d);
+                if (SearchSkipDirs.Contains(name)) continue;
+                (output || SearchLastDirs.Contains(name) ? last : stack).Push(d);
             }
         }
-        results.Sort((a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
+        results.Sort((a, b) => a.Output != b.Output
+            ? a.Output.CompareTo(b.Output)
+            : string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
         return results;
     }
 

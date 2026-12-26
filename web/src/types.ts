@@ -238,6 +238,7 @@ export interface FileEntry {
   path: string; // relative to the session working directory, forward slashes
   isDir: boolean;
   size: number;
+  output?: boolean; // a search hit in a build-output folder (bin, out, dist, …)
 }
 
 export interface FileListing {
